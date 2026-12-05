@@ -6355,6 +6355,16 @@ HTML_PAGE = r'''<!DOCTYPE html>
   #settingsModal .settings-section h4 {
     margin: 0 0 6px; font-size: 12px; font-weight: 650; color: var(--muted);
   }
+  #settingsModal .settings-disclosure + .settings-disclosure { margin-top: 8px; }
+  #settingsModal .settings-disclosure > summary {
+    padding: 10px 12px; border: 1px solid var(--border); border-radius: 10px;
+    background: var(--panel2); color: var(--text); cursor: pointer;
+    font-size: 13px; font-weight: 650;
+  }
+  #settingsModal .settings-disclosure > summary:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+  #settingsModal .settings-disclosure[open] > summary { margin-bottom: 6px; }
   #settingsModal .settings-panel {
     display: grid; gap: 9px; padding: 10px 11px;
     background: var(--panel2); border: 1px solid var(--border); border-radius: 10px;
@@ -6510,7 +6520,7 @@ HTML_PAGE = r'''<!DOCTYPE html>
   .ui-extra { display: none; }
   .ui-quick-controls { display: contents; }
 </style>
-<link rel="stylesheet" href="/static/fastdl_themes.css?v=11">
+<link rel="stylesheet" href="/static/fastdl_themes.css?v=12">
 <link rel="stylesheet" href="/static/fastdl_isp.css?v=7">
 <style media="(max-width: 600px) and (orientation: portrait) and (pointer: coarse)">
   html #downloadsView { padding: 10px 12px 16px; }
@@ -7271,16 +7281,18 @@ html[data-ui="n-aurora"] #downloadsView .aq-stats:has(#diskSecondaryPill:not([hi
         </div>
       </section>
       <section class="settings-section">
-        <h4>Appearance</h4>
-        <div id="fastdlAppearanceSettings" class="settings-panel">
-          <div class="settings-row">
-            <label for="ispDisplayProvider">Quota provider</label>
-            <select id="ispDisplayProvider">
-              <option value="etisalat">e&amp; Egypt (Etisalat)</option>
-              <option value="we">WE</option>
-            </select>
+        <details class="settings-disclosure">
+          <summary>Appearance</summary>
+          <div id="fastdlAppearanceSettings" class="settings-panel">
+            <div class="settings-row">
+              <label for="ispDisplayProvider">Quota provider</label>
+              <select id="ispDisplayProvider">
+                <option value="etisalat">e&amp; Egypt (Etisalat)</option>
+                <option value="we">WE</option>
+              </select>
+            </div>
           </div>
-        </div>
+        </details>
       </section>
       <section class="settings-section">
         <h4>Service</h4>
@@ -8602,7 +8614,11 @@ function openSettingsModal() {
       spStatus.textContent = "Enter the full path to FastDL.py on your router, e.g. /root/fastdl/FastDL.py";
     }
   }
-  document.getElementById("settingsModal").style.display = "flex";
+  const modal = document.getElementById("settingsModal");
+  modal.querySelectorAll("details.settings-disclosure[open]").forEach(section => {
+    section.open = false;
+  });
+  modal.style.display = "flex";
   refreshSyncDestination();
 }
 
@@ -9260,8 +9276,10 @@ function mountAuroraAppearance(){
  const fields=[['wallBlur','Wallpaper blur',0,24,0,'px'],['wallDim','Wallpaper dimming',0,80,8,'%'],['frost','Workspace frost',0,100,25,'%'],['glassBlur','Workspace blur',0,80,44,'px'],['shade','Workspace dark shade',0,80,0,'%']];
  let saved={};try{saved=JSON.parse(localStorage.getItem(key)||'{}')||{};}catch{}
  const values=Object.fromEntries(fields.map(([id,,min,max,initial])=>[id,Number.isFinite(saved[id])?Math.max(min,Math.min(max,Math.round(saved[id]))):initial]));
- const section=document.createElement('div');section.className='aq-appearance-settings';
- const title=document.createElement('h5');title.textContent='Aurora glass & wallpaper';section.append(title);
+ const disclosure=document.createElement('details');disclosure.className='settings-disclosure';
+ const title=document.createElement('summary');title.textContent='Aurora glass & wallpaper';
+ const section=document.createElement('div');section.className='settings-panel aq-appearance-settings';
+ disclosure.append(title,section);
  const controls=new Map(),variables=['--aq-wall-blur','--aq-wall-dim','--aq-glass-blur','--aq-inner-blur','--aq-frost-wash','--aq-panel-alpha','--aq-panel2-alpha','--aq-glass-shade'];
  function apply(){
   const active=root.dataset.ui==='n-aurora';
@@ -9284,8 +9302,8 @@ function mountAuroraAppearance(){
  const note=document.createElement('p');note.className='settings-note';note.textContent='Preview instantly. Saved in this browser when you release a slider.';section.append(reset,note);
  function sync(){
   if(root.dataset.ui==='n-aurora'){
-   if(!section.isConnected)document.getElementById('fastdlAppearanceSettings').after(section);
-  }else section.remove();
+   if(!disclosure.isConnected)document.getElementById('fastdlAppearanceSettings').parentElement.after(disclosure);
+  }else disclosure.remove();
   apply();
  }
  new MutationObserver(sync).observe(root,{attributes:true,attributeFilter:['data-ui']});sync();
