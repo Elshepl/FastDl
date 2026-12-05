@@ -23,6 +23,7 @@ import uuid
 CHUNK = 1024 * 1024
 CHECKPOINT = 64 * CHUNK
 RATES = {"low": 1_000_000, "medium": 2_000_000, "high": 0}
+WINDOWS_DEVICE_NAME = re.compile(r"(?:CON|PRN|AUX|NUL|CONIN\$|CONOUT\$|(?:COM|LPT)[1-9¹²³])")
 HOME = Path(os.environ["LOCALAPPDATA"]) / "FastDL-Windows-Sync"
 FOLDER_CONFIG = HOME / "destination.txt"
 KEY_FILE = HOME / "file-key.dpapi"
@@ -166,7 +167,8 @@ def pair_windows(code):
 
 def name_part(name):
     if (not isinstance(name, str) or not name or name.endswith((".", " "))
-            or re.search(r'[<>:"/\\|?*\x00-\x1f]', name) or os.path.isreserved(name)):
+            or re.search(r'[<>:"/\\|?*\x00-\x1f]', name)
+            or WINDOWS_DEVICE_NAME.fullmatch(name.partition(".")[0].rstrip(" ").upper())):
         raise ValueError(f"Filename cannot be used on Windows: {name!r}")
     return name
 

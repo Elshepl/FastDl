@@ -17,7 +17,7 @@ import winreg
 from PIL import Image
 import pystray
 
-from fastdl_windows_sync import HOME, FOLDER_CONFIG, Router, Sync, SyncStopped, pair_windows, protect
+from fastdl_windows_sync import HOME, FOLDER_CONFIG, Router, Sync, SyncStopped, name_part, pair_windows, protect
 from fastdl_version import APP_VERSION
 from fastdl_app_update import check_latest_release, download_update, start_replacement, watch_release_events
 from fastdl_diagnostics import describe_sync_failure, watch_diagnostics
@@ -362,6 +362,10 @@ class TrayApplication:
             self.events.put(("sync_failure", pairing_id(profile), (time.monotonic(), describe_sync_failure(error))))
             self.events.put(("status", str(error), "error"))
             self.stop_worker.wait(12)
+        except Exception as error:
+            message = f"Windows sync worker stopped unexpectedly ({type(error).__name__})."
+            self.events.put(("sync_failure", pairing_id(profile), (time.monotonic(), message)))
+            self.events.put(("status", message, "error"))
 
     def toggle_pause(self):
         if not self.profile:
@@ -617,9 +621,17 @@ class TrayApplication:
 def main():
     if len(sys.argv) > 2 and sys.argv[1] == "--self-test":
         image = icon_image()
+        valid_name = name_part("media") == "media"
+        try:
+            name_part("COM¹.txt")
+        except ValueError:
+            reserved_name_rejected = True
+        else:
+            reserved_name_rejected = False
         result = {"app": APP_NAME, "x64": sys.maxsize > 2**32, "icon": image.size,
                   "dpapi": protect(protect(b"test"), decrypt=True) == b"test",
-                  "tray": pystray.Icon.__module__, "tk": tk.TkVersion}
+                  "tray": pystray.Icon.__module__, "tk": tk.TkVersion,
+                  "sync_filename_validation": valid_name and reserved_name_rejected}
         Path(sys.argv[2]).write_text(json.dumps(result), encoding="utf-8")
         return
     HOME.mkdir(exist_ok=True)
