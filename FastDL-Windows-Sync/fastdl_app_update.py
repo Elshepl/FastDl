@@ -1,11 +1,13 @@
 """Safe self-update support for the FastDL Windows tray app."""
 import hashlib
+import http.client
 import json
 from pathlib import Path
 import re
 import subprocess
 import sys
 import tempfile
+import urllib.error
 import urllib.request
 
 
@@ -14,6 +16,21 @@ RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
 UPDATE_MANIFEST = "fastdl-windows-update.json"
 USER_AGENT = "FastDL-Windows-Sync-Updater"
 MAX_EXE_BYTES = 100 * 1024 * 1024
+ASSET_PATTERN = re.compile(r"FastDL-Sync(?:-Setup)?-\d+\.\d+\.\d+\.exe")
+SECURITY_WINERRORS = {225}
+
+
+class UpdateError(OSError):
+    """Sanitized update failure without local paths or secrets."""
+
+    def __init__(self, stage, cause=None):
+        code = getattr(cause, "winerror", None)
+        if code in SECURITY_WINERRORS and stage in ("write package", "launch installer"):
+            stage = "security block"
+        self.stage = stage
+        self.windows_code = code if type(code) is int else None
+        detail = f" (WinError {self.windows_code})" if self.windows_code is not None else ""
+        super().__init__(f"Update package / {stage}{detail}")
 
 
 def _update_topic():
@@ -68,48 +85,58 @@ def check_latest_release(current_version, timeout=30):
         raise ValueError("The Windows update manifest has an invalid FastDL version.")
     if version == current_version:
         return None
-    exe_url = f"{RELEASES_URL}/download/v{version}/FastDL-Sync-{version}.exe"
-    return {"version": version, "exe_url": exe_url, "checksum_url": exe_url + ".sha256"}
+    asset = data.get("asset")
+    if asset is None:
+        asset = f"FastDL-Sync-{version}.exe"
+    elif not isinstance(asset, str) or not ASSET_PATTERN.fullmatch(asset):
+        raise ValueError("The Windows update manifest has an invalid installer name.")
+    mode = data.get("mode")
+    if mode not in ("installer", "portable"):
+        mode = "installer" if asset.startswith("FastDL-Sync-Setup-") else "portable"
+    exe_url = f"{RELEASES_URL}/download/v{version}/{asset}"
+    return {
+        "version": version,
+        "asset": asset,
+        "mode": mode,
+        "exe_url": exe_url,
+        "checksum_url": exe_url + ".sha256",
+    }
 
 
 def download_update(release):
-    data = _read(release["exe_url"], MAX_EXE_BYTES)
-    checksum = _read(release["checksum_url"], 256).decode("ascii", "strict")
+    try:
+        data = _read(release["exe_url"], MAX_EXE_BYTES)
+        checksum = _read(release["checksum_url"], 256).decode("ascii", "strict")
+    except (OSError, ValueError, http.client.HTTPException) as error:
+        raise UpdateError("download package", error) from error
     match = re.match(r"([0-9a-fA-F]{64})\s+", checksum)
     if not match or hashlib.sha256(data).hexdigest().lower() != match.group(1).lower():
-        raise ValueError("The update checksum is invalid. The current app was not changed.")
-    path = Path(tempfile.gettempdir()) / f"FastDL-Sync-{release['version']}.download.exe"
-    path.write_bytes(data)
+        raise UpdateError("verify checksum")
+    filename = release.get("asset") or f"FastDL-Sync-Setup-{release['version']}.exe"
+    if not ASSET_PATTERN.fullmatch(filename):
+        raise UpdateError("verify checksum")
+    path = Path(tempfile.gettempdir()) / filename
+    try:
+        path.write_bytes(data)
+    except OSError as error:
+        raise UpdateError("write package", error) from error
     return str(path)
 
 
+def start_installer(downloaded_path):
+    """Launch the verified Inno Setup installer silently without shell scripts."""
+    path = Path(downloaded_path)
+    try:
+        if not path.is_file():
+            raise FileNotFoundError("Installer file is missing.")
+        subprocess.Popen(
+            [str(path), "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART"],
+            close_fds=True,
+        )
+    except OSError as error:
+        raise UpdateError("launch installer", error) from error
+
+
 def start_replacement(downloaded_path, target_path, parent_pid):
-    script = r'''param([string]$Source,[string]$Target,[int]$ParentPid)
-$ErrorActionPreference = 'Stop'
-while (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 400 }
-# The old one-file process deletes its temporary runtime as it exits.
-# A replacement or rollback must start with a fresh runtime.
-$env:PYINSTALLER_RESET_ENVIRONMENT = '1'
-$Backup = "$Target.fastdl-backup"
-try {
-    if (Test-Path -LiteralPath $Target) { Move-Item -LiteralPath $Target -Destination $Backup -Force }
-    Move-Item -LiteralPath $Source -Destination $Target -Force
-    Start-Process -FilePath $Target -ArgumentList '--startup'
-    Remove-Item -LiteralPath $Backup -Force -ErrorAction SilentlyContinue
-} catch {
-    if (Test-Path -LiteralPath $Backup) {
-        Remove-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue
-        Move-Item -LiteralPath $Backup -Destination $Target -Force
-    }
-    if (Test-Path -LiteralPath $Target) { Start-Process -FilePath $Target -ArgumentList '--startup' }
-    throw
-} finally {
-    Remove-Item -LiteralPath $Source -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $PSCommandPath -Force -ErrorAction SilentlyContinue
-}'''
-    script_path = Path(tempfile.gettempdir()) / f"fastdl-update-{parent_pid}.ps1"
-    script_path.write_text(script, encoding="utf-8")
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
-    subprocess.Popen(["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
-                      "-File", str(script_path), str(downloaded_path), str(target_path),
-                      str(parent_pid)], close_fds=True, creationflags=flags)
+    """Start the downloaded update (silent installer for setup packages)."""
+    start_installer(downloaded_path)

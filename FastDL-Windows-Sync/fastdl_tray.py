@@ -1,10 +1,12 @@
 import contextlib
+import ctypes
 import http.client
 import json
 import msvcrt
 import os
 from pathlib import Path
 import queue
+import re
 import sqlite3
 import subprocess
 import sys
@@ -12,6 +14,7 @@ import threading
 import time
 import tkinter as tk
 from tkinter import filedialog, messagebox, ttk
+import urllib.error
 import winreg
 
 from PIL import Image
@@ -19,15 +22,17 @@ import pystray
 
 from fastdl_windows_sync import HOME, FOLDER_CONFIG, Router, Sync, SyncStopped, name_part, pair_windows, protect
 from fastdl_version import APP_VERSION
-from fastdl_app_update import check_latest_release, download_update, start_replacement, watch_release_events
+from fastdl_app_update import UpdateError, check_latest_release, download_update, start_replacement, watch_release_events
 from fastdl_diagnostics import describe_sync_failure, watch_diagnostics
 
 
 PROFILE = HOME / "windows-client.dpapi"
+STOP_SIGNAL = HOME / "stop.signal"
+APP_MUTEX_NAME = "FastDLWindowsSyncRunning"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_NAME = "FastDL Sync"
 APP_TITLE = f"{APP_NAME} · v{APP_VERSION}"
-ICON = Path(__file__).with_name("fastdl-icon.png")
+ICON = Path(getattr(sys, "_MEIPASS", Path(__file__).resolve().parent)) / "fastdl-icon.png"
 WORKER_ERRORS = (OSError, ValueError, http.client.HTTPException, sqlite3.Error)
 
 
@@ -59,6 +64,25 @@ def set_startup(enabled):
         else:
             with contextlib.suppress(FileNotFoundError):
                 winreg.DeleteValue(key, APP_NAME)
+
+
+def repair_stale_startup():
+    """Update a broken autostart path left behind by an older portable FastDL EXE."""
+    if not getattr(sys, "frozen", False):
+        return
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY) as key:
+            existing = winreg.QueryValueEx(key, APP_NAME)[0]
+    except OSError:
+        return
+    if not isinstance(existing, str) or existing == startup_command():
+        return
+    match = re.match(r'^\s*(?:"([^"]+)"|(\S+))', existing)
+    executable = (match.group(1) or match.group(2)) if match else ""
+    name = Path(executable).name.lower() if executable else ""
+    if executable and not Path(executable).exists() and (name == "fastdl sync.exe" or name.startswith("fastdl-sync-")):
+        with contextlib.suppress(OSError):
+            set_startup(True)
 
 
 def save_profile(profile):
@@ -172,6 +196,7 @@ class TrayApplication:
         self.diagnostics_window = None
         self.diagnostics_running = False
         self.last_sync_failure = None
+        self.last_update_failure = None
         self.live_share_paths = None
         self.root.title(APP_TITLE)
         self.root.minsize(480, 310)
@@ -206,7 +231,7 @@ class TrayApplication:
         threading.Thread(
             target=watch_diagnostics,
             args=(self.update_watcher_stop, self.diagnostics_requests, self.events,
-                  lambda: self.profile, APP_VERSION, self.recent_sync_failure),
+                  lambda: self.profile, APP_VERSION, self.recent_sync_failure, self.recent_update_failure),
             daemon=True,
         ).start()
 
@@ -224,9 +249,12 @@ class TrayApplication:
         def check():
             try:
                 result = check_latest_release(APP_VERSION)
-                self.events.put(("update_checked", manual, result, None))
+                self.events.put(("update_checked", manual, result, None, None))
+            except urllib.error.HTTPError as error:
+                diag = f"Update check / HTTP {error.code}" if 100 <= error.code <= 999 else "Update check / unreachable or invalid manifest"
+                self.events.put(("update_checked", manual, None, str(error), diag))
             except Exception as error:
-                self.events.put(("update_checked", manual, None, str(error)))
+                self.events.put(("update_checked", manual, None, str(error), "Update check / unreachable or invalid manifest"))
 
         threading.Thread(target=check, daemon=True).start()
 
@@ -240,19 +268,24 @@ class TrayApplication:
         def install():
             try:
                 downloaded = download_update(release)
-                self.events.put(("update_downloaded", release, downloaded, None))
+                self.events.put(("update_downloaded", release, downloaded, None, None))
+            except UpdateError as error:
+                self.events.put(("update_downloaded", release, None, str(error), str(error)))
             except Exception as error:
-                self.events.put(("update_downloaded", release, None, str(error)))
+                self.events.put(("update_downloaded", release, None, str(error), "Update package / download package"))
 
         threading.Thread(target=install, daemon=True).start()
 
-    def finish_update_check(self, manual, result, error):
+    def finish_update_check(self, manual, result, error, diag=None):
         self.update_checking = False
         if error:
+            self.last_update_failure = (time.monotonic(), diag or "Update check / unreachable or invalid manifest")
             self.update_label = "Check for updates"
             if manual:
                 messagebox.showerror(APP_NAME, f"Could not check for updates.\n{error}", parent=self.root)
         elif result:
+            if self.last_update_failure and self.last_update_failure[1].startswith("Update check / "):
+                self.last_update_failure = None
             already_notified = self.update_available and self.update_available["version"] == result["version"]
             self.update_available = result
             self.update_label = f"Update available · v{result['version']}"
@@ -262,6 +295,8 @@ class TrayApplication:
             elif not already_notified:
                 self.tray.notify(f"FastDL Sync v{result['version']} is ready to install.", APP_TITLE)
         else:
+            if self.last_update_failure and self.last_update_failure[1].startswith("Update check / "):
+                self.last_update_failure = None
             self.update_available = None
             self.update_label = f"FastDL Sync v{APP_VERSION} · up to date"
             if manual:
@@ -271,19 +306,28 @@ class TrayApplication:
             self.update_check_pending = False
             self.root.after(1500, self.check_for_updates)
 
-    def finish_update_download(self, release, downloaded, error):
+    def finish_update_download(self, release, downloaded, error, diag=None):
         if error:
+            self.last_update_failure = (time.monotonic(), diag or "Update package / download package")
             self.update_label = f"Update available · v{release['version']}"
             self.tray.update_menu()
             messagebox.showerror(APP_NAME, f"Update download failed. The current version is unchanged.\n{error}", parent=self.root)
             return
         try:
             start_replacement(downloaded, Path(sys.executable), os.getpid())
-        except Exception as error:
+        except UpdateError as error:
+            self.last_update_failure = (time.monotonic(), str(error))
             self.update_label = f"Update available · v{release['version']}"
             self.tray.update_menu()
             messagebox.showerror(APP_NAME, f"Could not start the updater. The current version is unchanged.\n{error}", parent=self.root)
             return
+        except Exception as error:
+            self.last_update_failure = (time.monotonic(), "Update package / launch installer")
+            self.update_label = f"Update available · v{release['version']}"
+            self.tray.update_menu()
+            messagebox.showerror(APP_NAME, f"Could not start the updater. The current version is unchanged.\n{error}", parent=self.root)
+            return
+        self.last_update_failure = None
         self.begin_exit()
 
     def set_status(self, text, kind="idle"):
@@ -336,6 +380,10 @@ class TrayApplication:
                     self.finish_pair(action, args[0])
         except queue.Empty:
             pass
+        if not self.exiting and STOP_SIGNAL.is_file():
+            with contextlib.suppress(OSError):
+                STOP_SIGNAL.unlink()
+            self.begin_exit()
         if self.exiting:
             if not self.worker_thread or not self.worker_thread.is_alive() or time.monotonic() >= self.exit_at:
                 self.tray.stop()
@@ -497,6 +545,10 @@ class TrayApplication:
         last = self.last_sync_failure
         return last if last and time.monotonic() - last[0] <= 1800 else None
 
+    def recent_update_failure(self):
+        last = self.last_update_failure
+        return last if last and time.monotonic() - last[0] <= 1800 else None
+
     def detected_download_share(self):
         if self.live_share_paths and self.live_share_paths[0] == pairing_id(self.draft):
             paths = self.live_share_paths[1]
@@ -635,6 +687,8 @@ def main():
         Path(sys.argv[2]).write_text(json.dumps(result), encoding="utf-8")
         return
     HOME.mkdir(exist_ok=True)
+    with contextlib.suppress(OSError):
+        STOP_SIGNAL.unlink()
     with (HOME / "client.lock").open("a+b") as lock:
         try:
             msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
@@ -642,15 +696,21 @@ def main():
             if "--startup" not in sys.argv:
                 ctypes_message("FastDL Sync is already running. Exit it from the tray, or close the older FastDL console window.")
             return
-        root = tk.Tk()
+        mutex = ctypes.windll.kernel32.CreateMutexW(None, False, APP_MUTEX_NAME)
         try:
-            profile = read_profile()
-        except (OSError, ValueError):
-            profile = None
-            root.withdraw()
-            messagebox.showerror(APP_NAME, "Could not read the previous pairing. Pair with FastDL again.", parent=root)
-        TrayApplication(root, profile, "--startup" in sys.argv)
-        root.mainloop()
+            repair_stale_startup()
+            root = tk.Tk()
+            try:
+                profile = read_profile()
+            except (OSError, ValueError):
+                profile = None
+                root.withdraw()
+                messagebox.showerror(APP_NAME, "Could not read the previous pairing. Pair with FastDL again.", parent=root)
+            TrayApplication(root, profile, "--startup" in sys.argv)
+            root.mainloop()
+        finally:
+            if mutex:
+                ctypes.windll.kernel32.CloseHandle(mutex)
 
 
 def ctypes_message(text):

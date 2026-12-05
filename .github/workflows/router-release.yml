@@ -94,16 +94,21 @@ jobs:
         run: |
           $version = $env:GITHUB_REF_NAME.Substring(1)
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Tag must look like v1.2.3' }
+          if (-not (Get-Command iscc -ErrorAction SilentlyContinue) -and -not (Test-Path 'C:\Program Files (x86)\Inno Setup 6\ISCC.exe')) {
+            choco install innosetup --no-progress -y
+            if ($LASTEXITCODE) { throw 'Installing Inno Setup failed.' }
+          }
           $output = Join-Path $env:GITHUB_WORKSPACE 'release-assets'
           New-Item -ItemType Directory -Force -Path $output | Out-Null
           Set-Content -LiteralPath '.\FastDL-Windows-Sync\fastdl_version.py' -Value "APP_VERSION = '$version'" -Encoding ascii
           & '.\FastDL-Windows-Sync\Build FastDL Sync.ps1' -OutputPath $output -Version $version
           if ($LASTEXITCODE) { throw 'Building FastDL Sync failed.' }
-          $exe = Join-Path $output "FastDL-Sync-$version.exe"
-          Move-Item -LiteralPath (Join-Path $output 'FastDL Sync.exe') -Destination $exe
+          $assetName = "FastDL-Sync-Setup-$version.exe"
+          $exe = Join-Path $output $assetName
+          if (-not (Test-Path -LiteralPath $exe)) { throw "Expected installer $assetName was not produced." }
           $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          [System.IO.File]::WriteAllText("$exe.sha256", "$hash  $([System.IO.Path]::GetFileName($exe))`n", [System.Text.Encoding]::ASCII)
-          $manifest = @{ version = $version } | ConvertTo-Json -Compress
+          [System.IO.File]::WriteAllText("$exe.sha256", "$hash  $assetName`n", [System.Text.Encoding]::ASCII)
+          $manifest = @{ version = $version; asset = $assetName; mode = 'installer' } | ConvertTo-Json -Compress
           Set-Content -LiteralPath (Join-Path $output 'fastdl-windows-update.json') -Value $manifest -Encoding ascii
 
       - name: Upload Windows app

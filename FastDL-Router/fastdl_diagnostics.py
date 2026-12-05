@@ -81,13 +81,24 @@ class Diagnostics:
             raise ValueError("Invalid diagnostics results.")
         failure = body.get("smb_failure")
         age = body.get("age_minutes")
-        last_failure = None
+        failures = []
         if (component == "windows" and isinstance(failure, str) and type(age) is int and 0 <= age <= 10080
                 and re.fullmatch(r"SMB source / (?:read metadata|not a regular file|size mismatch|timestamp mismatch|"
                                  r"no mapped share|open file|verify opened file|source changed before copy|seek to offset|"
                                  r"read contents|unexpected end of file|verify after copy|source changed during copy)"
                                  r"(?: \(WinError [0-9]{1,10}\))?", failure)):
-            last_failure = f"Last actual sync failure ({age} min ago): {failure}"
+            failures.append(f"Last actual sync failure ({age} min ago): {failure}")
+        update_failure = body.get("update_failure")
+        update_age = body.get("update_age_minutes")
+        if (component == "windows" and isinstance(update_failure, str) and type(update_age) is int
+                and 0 <= update_age <= 10080
+                and re.fullmatch(
+                    r"Update (?:package / (?:download package|verify checksum|write package|launch installer|security block)"
+                    r"|check / (?:HTTP [0-9]{3}|unreachable or invalid manifest))(?: \(WinError [0-9]{1,10}\))?",
+                    update_failure,
+                )):
+            failures.append(f"Last Windows update failure ({update_age} min ago): {update_failure}")
+        last_failure = "\n  ".join(failures) if failures else None
         return self._record(body.get("id"), component, version, checks, last_failure=last_failure)
 
     def _check_router(self, run_id, manager, directory, smb_paths):

@@ -138,7 +138,7 @@ def describe_sync_failure(error):
     return "Sync failed after discovery; consult the local sync status for details"
 
 
-def _report(run, version, checks, last_failure=None):
+def _report(run, version, checks, last_failure=None, last_update_failure=None):
     results = (run or {}).get("components", {})
     lines = ["FastDL diagnostics"]
     for name, component in (
@@ -158,10 +158,14 @@ def _report(run, version, checks, last_failure=None):
         recorded_at, description = last_failure
         minutes = max(0, int((time.monotonic() - recorded_at) // 60))
         lines.append(f"  Last actual sync failure ({minutes} min ago): {description}")
+    if last_update_failure:
+        recorded_at, description = last_update_failure
+        minutes = max(0, int((time.monotonic() - recorded_at) // 60))
+        lines.append(f"  Last Windows update failure ({minutes} min ago): {description}")
     return "\n".join(lines)
 
 
-def watch_diagnostics(stop, requests, events, get_profile, version, get_last_failure):
+def watch_diagnostics(stop, requests, events, get_profile, version, get_last_failure, get_last_update_failure=None):
     last_run_id = None
     interval = 5
     while not stop.is_set():
@@ -208,6 +212,10 @@ def watch_diagnostics(stop, requests, events, get_profile, version, get_last_fai
                 if failure and failure[1].startswith("SMB source / "):
                     fields["smb_failure"] = failure[1]
                     fields["age_minutes"] = max(0, int((time.monotonic() - failure[0]) // 60))
+                update_failure = get_last_update_failure() if get_last_update_failure else None
+                if update_failure:
+                    fields["update_failure"] = update_failure[1]
+                    fields["update_age_minutes"] = max(0, int((time.monotonic() - update_failure[0]) // 60))
                 submitted = router.request("diagnostics-report", id=run["id"], version=version, checks=checks, **fields)
                 if submitted.get("ok"):
                     last_run_id = run["id"]
@@ -227,4 +235,13 @@ def watch_diagnostics(stop, requests, events, get_profile, version, get_last_fai
                     break
                 stop.wait(2)
         if manual and not stop.is_set():
-            events.put(("diagnostics_ready", _report(run, version, checks, get_last_failure())))
+            events.put((
+                "diagnostics_ready",
+                _report(
+                    run,
+                    version,
+                    checks,
+                    get_last_failure(),
+                    get_last_update_failure() if get_last_update_failure else None,
+                ),
+            ))
