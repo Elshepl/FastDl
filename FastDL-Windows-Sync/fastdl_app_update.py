@@ -87,6 +87,9 @@ def start_replacement(downloaded_path, target_path, parent_pid):
     script = r'''param([string]$Source,[string]$Target,[int]$ParentPid)
 $ErrorActionPreference = 'Stop'
 while (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue) { Start-Sleep -Milliseconds 400 }
+# The old one-file process deletes its temporary runtime as it exits.
+# A replacement or rollback must start with a fresh runtime.
+$env:PYINSTALLER_RESET_ENVIRONMENT = '1'
 $Backup = "$Target.fastdl-backup"
 try {
     if (Test-Path -LiteralPath $Target) { Move-Item -LiteralPath $Target -Destination $Backup -Force }
