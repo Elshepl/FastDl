@@ -60,6 +60,7 @@ function showReport(run, finished) {
       lines.push(`  ${labels[check]}: ${descriptions[value] || (check === "filesystem" ? value : "Unknown")}`);
     }
     if (Array.isArray(result.storage_lines)) lines.push(...result.storage_lines);
+    if (result.last_failure) lines.push("  " + result.last_failure);
   }
   report.value = lines.join("\n");
   report.hidden = false;

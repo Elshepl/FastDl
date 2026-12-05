@@ -130,7 +130,7 @@ def describe_sync_failure(error):
     if isinstance(error, RouterRequestError):
         return f"Router API returned HTTP {error.status}"
     if isinstance(error, SMBSourceError):
-        return "SMB source file could not be opened, read, or validated"
+        return str(error)
     if str(error) == "FastDL router certificate changed.":
         return "Router certificate changed"
     if isinstance(error, PermissionError):
@@ -203,7 +203,12 @@ def watch_diagnostics(stop, requests, events, get_profile, version, get_last_fai
             checks["archive_smb"] = _check_archive_shares(archive_shares)
         if router and run and pairing == "ok":
             try:
-                submitted = router.request("diagnostics-report", id=run["id"], version=version, checks=checks)
+                fields = {}
+                failure = get_last_failure()
+                if failure and failure[1].startswith("SMB source / "):
+                    fields["smb_failure"] = failure[1]
+                    fields["age_minutes"] = max(0, int((time.monotonic() - failure[0]) // 60))
+                submitted = router.request("diagnostics-report", id=run["id"], version=version, checks=checks, **fields)
                 if submitted.get("ok"):
                     last_run_id = run["id"]
             except _network_errors:

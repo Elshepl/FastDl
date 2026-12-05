@@ -71,7 +71,21 @@ class RouterTransportError(OSError):
 
 
 class SMBSourceError(OSError):
-    pass
+    def __init__(self, stage, cause=None):
+        code = getattr(cause, "winerror", None)
+        self.missing = isinstance(cause, FileNotFoundError)
+        detail = f" (WinError {code})" if type(code) is int else ""
+        super().__init__(f"SMB source / {stage}{detail}")
+
+
+@contextlib.contextmanager
+def source_operation(stage):
+    try:
+        yield
+    except SMBSourceError:
+        raise
+    except OSError as error:
+        raise SMBSourceError(stage, error) from error
 
 
 class Router:
@@ -194,11 +208,14 @@ def file_stat(path):
 
 
 def checked_source(path, entry):
-    info = file_stat(path)
-    if info is None:
-        raise FileNotFoundError(f"File not found in the SMB share: {path}")
-    if info.st_size != entry["size"] or abs(info.st_mtime_ns - int(entry["mtime_ns"])) >= 1_000:
-        raise OSError(f"File size or time differs from the router's completed file: {path}")
+    with source_operation("read metadata"):
+        info = path.lstat()
+    if not stat.S_ISREG(info.st_mode) or info.st_file_attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise SMBSourceError("not a regular file")
+    if info.st_size != entry["size"]:
+        raise SMBSourceError("size mismatch")
+    if abs(info.st_mtime_ns - int(entry["mtime_ns"])) >= 1_000:
+        raise SMBSourceError("timestamp mismatch")
     return info
 
 
@@ -274,23 +291,21 @@ class Sync:
                 timer.start()
             try:
                 return source, checked_source(source, entry)
-            except OSError as failure:
-                if error is None or isinstance(error, FileNotFoundError):
+            except SMBSourceError as failure:
+                if error is None or error.missing:
                     error = failure
             finally:
                 if timer:
                     timer.cancel()
                     timer.join()
         if error is not None:
-            raise SMBSourceError(str(error)) from error
-        raise SMBSourceError("No SMB share covers this file. Check SMB paths in FastDL Sync.")
+            raise error
+        raise SMBSourceError("no mapped share")
 
     @contextlib.contextmanager
     def open_smb_source(self, source):
-        try:
+        with source_operation("open file"):
             reader = source.open("rb")
-        except OSError as error:
-            raise SMBSourceError(str(error)) from error
         with reader:
             yield reader
 
@@ -389,23 +404,23 @@ class Sync:
         self.start_progress(entry, offset)
         checkpoint_at = offset
         with self.keep_lease() as check, self.open_smb_source(source) as reader, part.open("r+b" if partial else "xb") as writer:
-            if not same_open_file(os.fstat(reader.fileno()), previous):
-                raise OSError("The source changed before copying.")
+            with source_operation("verify opened file"):
+                if not same_open_file(os.fstat(reader.fileno()), previous):
+                    raise SMBSourceError("source changed before copy")
             writer.truncate(offset)
             writer.seek(offset)
-            reader.seek(offset)
+            with source_operation("seek to offset"):
+                reader.seek(offset)
             if not partial:
                 self.checkpoint(writer, target, version, part, identity)
             try:
                 while offset < entry["size"]:
                     check()
                     started = time.monotonic()
-                    try:
+                    with source_operation("read contents"):
                         chunk = reader.read(min(CHUNK, entry["size"] - offset))
-                    except OSError as error:
-                        raise SMBSourceError(str(error)) from error
                     if not chunk:
-                        raise OSError("The source ended before the expected size.")
+                        raise SMBSourceError("unexpected end of file")
                     check()
                     writer.write(chunk)
                     offset += len(chunk)
@@ -419,8 +434,9 @@ class Sync:
                 with contextlib.suppress(OSError, sqlite3.Error):
                     self.checkpoint(writer, target, version, part, identity)
                 raise
-            if not same_open_file(os.fstat(reader.fileno()), previous) or stamp(source.stat()) != identity:
-                raise OSError("The source changed while copying.")
+            with source_operation("verify after copy"):
+                if not same_open_file(os.fstat(reader.fileno()), previous) or stamp(source.stat()) != identity:
+                    raise SMBSourceError("source changed during copy")
             self.checkpoint(writer, target, version, part, identity)
             check()
         self.report(force=True)
@@ -485,8 +501,9 @@ class Sync:
             self.copy(source, target, entry, previous, baseline)
             return f"Synced {entry['name']}"
         if blocked:
-            error_type = SMBSourceError if isinstance(blocked[0], SMBSourceError) else OSError
-            raise error_type(f"{len(blocked)} file(s) waiting for SMB. {blocked[0]}") from blocked[0]
+            if isinstance(blocked[0], SMBSourceError):
+                raise blocked[0]
+            raise OSError(f"{len(blocked)} file(s) waiting for SMB. {blocked[0]}") from blocked[0]
         if not self.primary and not self.archives and not any(entry.get("smb_sources") for entry in catalog["entries"]):
             raise OSError("No SMB share found on the router. Check SMB paths in FastDL Sync.")
         self.report(force=True)
@@ -519,7 +536,8 @@ class Sync:
             self.router.request("manual_step", **details, outcome="copied")
             return "Synced " + entry["name"]
         except (OSError, ValueError, http.client.HTTPException, sqlite3.Error) as error:
-            self.router.request("manual_step", **details, outcome="error", error=str(error)[:500])
+            with contextlib.suppress(OSError, http.client.HTTPException):
+                self.router.request("manual_step", **details, outcome="error", error=str(error)[:500])
             raise
         finally:
             self.manual_job = None

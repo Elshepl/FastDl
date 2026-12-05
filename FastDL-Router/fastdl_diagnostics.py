@@ -55,11 +55,13 @@ class Diagnostics:
         ).start()
         return {"id": run_id, "components": {}}
 
-    def _record(self, run_id, component, version, checks, storage_lines=None):
+    def _record(self, run_id, component, version, checks, storage_lines=None, last_failure=None):
         with self.lock:
             if self.run is None or self.expires <= time.monotonic() or self.run["id"] != run_id:
                 return False
             result = {"version": version, "checks": checks}
+            if last_failure:
+                result["last_failure"] = last_failure
             if storage_lines is not None:
                 result["storage_lines"] = storage_lines
             self.run["components"][component] = result
@@ -77,7 +79,16 @@ class Diagnostics:
                 or any(not isinstance(value, str) or value not in schema[key]
                        for key, value in checks.items())):
             raise ValueError("Invalid diagnostics results.")
-        return self._record(body.get("id"), component, version, checks)
+        failure = body.get("smb_failure")
+        age = body.get("age_minutes")
+        last_failure = None
+        if (component == "windows" and isinstance(failure, str) and type(age) is int and 0 <= age <= 10080
+                and re.fullmatch(r"SMB source / (?:read metadata|not a regular file|size mismatch|timestamp mismatch|"
+                                 r"no mapped share|open file|verify opened file|source changed before copy|seek to offset|"
+                                 r"read contents|unexpected end of file|verify after copy|source changed during copy)"
+                                 r"(?: \(WinError [0-9]{1,10}\))?", failure)):
+            last_failure = f"Last actual sync failure ({age} min ago): {failure}"
+        return self._record(body.get("id"), component, version, checks, last_failure=last_failure)
 
     def _check_router(self, run_id, manager, directory, smb_paths):
         version = fastdl_update.current_version(directory)
