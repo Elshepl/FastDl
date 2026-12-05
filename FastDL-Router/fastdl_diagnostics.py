@@ -34,8 +34,20 @@ def _check_smb_permissions(path):
         root_info = os.stat(path)
     except OSError:
         return "unavailable"
-    if (uid is None or root_info.st_uid == uid) and (stat.S_IMODE(root_info.st_mode) & 0o005) != 0o005:
-        return "restricted"
+    current = os.path.realpath(path)
+    while True:
+        try:
+            info = os.stat(current)
+        except OSError:
+            break
+        if info.st_dev != root_info.st_dev:
+            break
+        if (uid is None or info.st_uid == uid) and (stat.S_IMODE(info.st_mode) & 0o005) != 0o005:
+            return "restricted"
+        parent = os.path.dirname(current)
+        if parent == current:
+            break
+        current = parent
     budget = [100]
 
     def scan_dir(current, depth):

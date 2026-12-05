@@ -10918,6 +10918,7 @@ def _setup_file_manager(manager):
     Handler.file_manager.sync_excluded = sync_excluded
     Handler.file_manager_error = FileError
     Handler.file_manager_assets = assets
+    threading.Thread(target=Handler.file_manager.heal_usb_smb_permissions, daemon=True).start()
     for name in ("player", "editor"):
         module = "fastdl_file_" + name
         entry = os.path.join(directory, module + ".js")

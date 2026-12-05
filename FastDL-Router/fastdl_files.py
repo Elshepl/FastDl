@@ -82,6 +82,11 @@ def _heal_usb_smb_tree(usb, parts, file_name=None, file_info=None):
     uid = os.geteuid() if hasattr(os, "geteuid") else None
     fd = os.dup(usb.fd)
     try:
+        with contextlib.suppress(OSError):
+            root_info = os.fstat(fd)
+            root_mode = stat.S_IMODE(root_info.st_mode)
+            if (uid is None or root_info.st_uid == uid) and (root_mode & 0o005) != 0o005:
+                _chmod_usb(fd, root_mode | 0o555)
         for part in parts:
             try:
                 child = os.open(part, DIRECTORY_FLAGS, dir_fd=fd)
@@ -102,6 +107,53 @@ def _heal_usb_smb_tree(usb, parts, file_name=None, file_info=None):
                 _chmod_usb(file_name, mode | 0o444, dir_fd=fd)
     finally:
         os.close(fd)
+
+
+def _heal_usb_walk(usb, start_parts, *, max_entries=5000):
+    """Repair 0o600/0o700 modes under a USB folder without crossing mounts or symlinks."""
+    if usb.root == "/":
+        return
+    uid = os.geteuid() if hasattr(os, "geteuid") else None
+    remaining = [max_entries]
+
+    def walk(parts, depth):
+        if depth > 64 or remaining[0] <= 0:
+            return
+        with usb.directory(parts) as fd:
+            try:
+                dir_info = os.fstat(fd)
+            except OSError:
+                return
+            if dir_info.st_dev != usb.identity[1]:
+                return
+            dir_mode = stat.S_IMODE(dir_info.st_mode)
+            if (uid is None or dir_info.st_uid == uid) and (dir_mode & 0o005) != 0o005:
+                _chmod_usb(fd, dir_mode | 0o555)
+            with os.scandir(fd) as scan:
+                for entry in scan:
+                    if remaining[0] <= 0:
+                        return
+                    if entry.name.startswith(INTERNAL_PREFIXES):
+                        continue
+                    remaining[0] -= 1
+                    try:
+                        child = (*parts, entry.name)
+                        usb.check(child)
+                        info = entry.stat(follow_symlinks=False)
+                        if info.st_dev != usb.identity[1]:
+                            continue
+                        mode = stat.S_IMODE(info.st_mode)
+                        if stat.S_ISDIR(info.st_mode):
+                            if (uid is None or info.st_uid == uid) and (mode & 0o005) != 0o005:
+                                _chmod_usb(entry.name, mode | 0o555, dir_fd=fd)
+                            walk(child, depth + 1)
+                        elif stat.S_ISREG(info.st_mode):
+                            if (uid is None or info.st_uid == uid) and (mode & 0o004) == 0:
+                                _chmod_usb(entry.name, mode | 0o444, dir_fd=fd)
+                    except (FileError, OSError):
+                        continue
+
+    walk(start_parts, 0)
 
 
 class USB:
@@ -165,6 +217,24 @@ class FileManager:
         self.upload_history_dir = os.path.join(os.path.dirname(key_path), TEMP_PREFIX + "uploads")
         self.upload_history_lock = threading.Lock()
         self.addons = {}
+
+    def heal_usb_smb_permissions(self):
+        """Ensure existing USB download/archive entries are readable by non-root SMB."""
+        try:
+            with self._volume() as (usb, download_dir, _):
+                parts = self._download_parts(usb, download_dir)
+                _heal_usb_smb_tree(usb, parts)
+                _heal_usb_walk(usb, parts)
+        except (FileError, OSError):
+            pass
+        mounts = self.secondary_mounts()
+        for storage_id in mounts:
+            try:
+                with self._secondary_volume("secondary:" + storage_id, mounts) as (usb, _):
+                    _heal_usb_smb_tree(usb, ("FastDL-Archive",))
+                    _heal_usb_walk(usb, ("FastDL-Archive",))
+            except (FileError, OSError):
+                continue
 
     def _upload_history_file(self, storage_id, parts):
         identity = json.dumps((storage_id, parts), ensure_ascii=True).encode("ascii")
@@ -1033,6 +1103,13 @@ class FileManager:
         entries = []
         managed_paths = {os.path.normpath(path).casefold() for path in usb.protected} if show_managed else set()
         history = self._read_upload_history(self._upload_history_file(usb.identity[3], parts))
+        uid = os.geteuid() if hasattr(os, "geteuid") else None
+        if usb.root != "/":
+            with contextlib.suppress(OSError):
+                dir_info = os.fstat(fd)
+                dir_mode = stat.S_IMODE(dir_info.st_mode)
+                if (uid is None or dir_info.st_uid == uid) and (dir_mode & 0o005) != 0o005:
+                    _chmod_usb(fd, dir_mode | 0o555)
         with os.scandir(fd) as scan:
             for index, entry in enumerate(itertools.islice(scan, offset, offset + PAGE_SIZE + 1), offset):
                 if index == offset + PAGE_SIZE:
@@ -1051,6 +1128,12 @@ class FileManager:
                     info = entry.stat(follow_symlinks=False)
                     folder = stat.S_ISDIR(info.st_mode)
                     if info.st_dev == usb.identity[1] and (folder or stat.S_ISREG(info.st_mode)):
+                        if usb.root != "/" and (uid is None or info.st_uid == uid):
+                            mode = stat.S_IMODE(info.st_mode)
+                            if folder and (mode & 0o005) != 0o005:
+                                _chmod_usb(entry.name, mode | 0o555, dir_fd=fd)
+                            elif not folder and (mode & 0o004) == 0:
+                                _chmod_usb(entry.name, mode | 0o444, dir_fd=fd)
                         item = {"name": entry.name, "folder": folder, "size": None if folder else info.st_size,
                                 "id": _entry_id(info)}
                         if not folder:
