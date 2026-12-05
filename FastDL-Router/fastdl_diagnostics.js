@@ -10,7 +10,7 @@ const labels = {
   service: "FastDL service", storage: "Download storage", updates: "Update check",
   bridge: "Extension connection", pairing: "Router pairing", smb: "Primary SMB share", folder: "Sync folder",
   mount: "Active mount", filesystem: "Filesystem", mount_setup: "Mount configuration",
-  smb_mapping: "Download folder covered by SMB",
+  smb_mapping: "Download folder covered by SMB", archive_smb: "Windows access to secondary archives",
 };
 const descriptions = {
   ok: "OK", pending: "Checking…", ready: "Available and writable",
@@ -27,6 +27,8 @@ const descriptions = {
   mapped: "A configured SMB share covers this folder",
   not_exported: "No configured SMB share covers this folder",
   no_path: "Download folder is missing", unknown: "Could not determine",
+  not_configured: "No secondary archive shares found", partial: "Only some checked archive shares were readable",
+  some_unchecked: "The checked archives were readable; some are outside this run's probe limit",
 };
 let displayed = null;
 let displayDeadline = 0;
@@ -57,6 +59,7 @@ function showReport(run, finished) {
     for (const [check, value] of Object.entries(result.checks)) {
       lines.push(`  ${labels[check]}: ${descriptions[value] || (check === "filesystem" ? value : "Unknown")}`);
     }
+    if (Array.isArray(result.storage_lines)) lines.push(...result.storage_lines);
   }
   report.value = lines.join("\n");
   report.hidden = false;
@@ -67,7 +70,14 @@ function showReport(run, finished) {
     storagePathsText.textContent = [
       ["Configured download folder", paths.configured_path], ["Resolved folder", paths.resolved_path],
       ["Mount point", paths.mountpoint], ["Root in filesystem", paths.filesystem_root],
+      ["Configured Move target", paths.move_target],
     ].filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join("\n");
+    for (const [index, volume] of (paths.volumes || []).entries()) {
+      storagePathsText.textContent += `\nVolume ${index + 1} (${volume.device})\n  Active: ${volume.mountpoints.join(", ") || "none"}\n  Expected: ${volume.expected.join(", ") || "none"}`;
+    }
+    if (paths.unmatched_targets?.length) {
+      storagePathsText.textContent += "\nMount targets without a detected volume: " + paths.unmatched_targets.join(", ");
+    }
   }
 }
 

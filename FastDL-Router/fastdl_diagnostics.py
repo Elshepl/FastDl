@@ -10,6 +10,7 @@ import uuid
 
 import fastdl_update
 from fastdl_mounts import inspect_path, read_mounts
+from fastdl_storage_diagnostics import inventory_lines, storage_inventory
 
 
 WINDOWS_CHECKS = {
@@ -18,6 +19,8 @@ WINDOWS_CHECKS = {
     "folder": {"writable", "missing", "denied", "unavailable"},
     "updates": {"ok", "unreachable", "limited"},
 }
+ARCHIVE_SMB_RESULTS = {"readable", "partial", "missing", "denied", "unreachable", "timeout",
+                       "not_configured", "some_unchecked"}
 EXTENSION_CHECKS = {"bridge": {"ok", "background_unavailable", "router_unreachable"}}
 VERSION = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2,3}")
 
@@ -52,11 +55,14 @@ class Diagnostics:
         ).start()
         return {"id": run_id, "components": {}}
 
-    def _record(self, run_id, component, version, checks):
+    def _record(self, run_id, component, version, checks, storage_lines=None):
         with self.lock:
             if self.run is None or self.expires <= time.monotonic() or self.run["id"] != run_id:
                 return False
-            self.run["components"][component] = {"version": version, "checks": checks}
+            result = {"version": version, "checks": checks}
+            if storage_lines is not None:
+                result["storage_lines"] = storage_lines
+            self.run["components"][component] = result
             return True
 
     def submit(self, component, body):
@@ -65,6 +71,8 @@ class Diagnostics:
         checks = body.get("checks")
         if not isinstance(version, str) or not VERSION.fullmatch(version):
             raise ValueError("Invalid diagnostics version.")
+        if isinstance(checks, dict) and component == "windows" and "archive_smb" in checks:
+            schema = {**schema, "archive_smb": ARCHIVE_SMB_RESULTS}
         if (not isinstance(checks, dict) or set(checks) != set(schema)
                 or any(not isinstance(value, str) or value not in schema[key]
                        for key, value in checks.items())):
@@ -75,15 +83,17 @@ class Diagnostics:
         version = fastdl_update.current_version(directory)
         with manager.lock:
             storage, path = manager.storage_ready, manager.settings.get("download_dir")
+            primary = manager._active_mountpoint
+            archive = dict(manager.archive_config)
+            primary_free = manager._cached_disk.get("free")
         checks = {"service": "ok", "storage": "missing", "smb_mapping": "no_path", "updates": "pending"}
+        mounts = read_mounts()
+        details = {}
         if path:
-            mount_checks, details = inspect_path(path, read_mounts())
+            mount_checks, details = inspect_path(path, mounts)
             checks.update(mount_checks)
             if os.path.isdir(path):
                 checks["smb_mapping"] = "mapped" if smb_paths(path) else "not_exported"
-            with self.lock:
-                if self.run and self.run["id"] == run_id:
-                    self.storage_details = details
         if storage and path:
             try:
                 disk = os.statvfs(path)
@@ -95,6 +105,16 @@ class Diagnostics:
                 checks["storage"] = "unavailable"
         self._record(run_id, "router", version, dict(checks))
         try:
+            inventory, local = storage_inventory(mounts, primary, path, archive, storage, primary_free, smb_paths)
+            storage_lines = inventory_lines(inventory)
+            details.update(local)
+        except (OSError, ValueError, RuntimeError):
+            storage_lines = ["USB inventory could not be completed."]
+        with self.lock:
+            if self.run and self.run["id"] == run_id:
+                self.storage_details = details
+        self._record(run_id, "router", version, dict(checks), storage_lines)
+        try:
             fastdl_update.check_latest(directory)
             checks["updates"] = "ok"
         except urllib.error.HTTPError as error:
@@ -103,4 +123,4 @@ class Diagnostics:
             ) else "unreachable"
         except (OSError, ValueError, RuntimeError, http.client.HTTPException):
             checks["updates"] = "unreachable"
-        self._record(run_id, "router", version, checks)
+        self._record(run_id, "router", version, checks, storage_lines)

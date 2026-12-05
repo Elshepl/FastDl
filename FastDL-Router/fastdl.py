@@ -8959,7 +8959,7 @@ import("/static/fastdl_isp.js?v=10").catch(() => {});
 import("/static/fastdl_fuckingfast.js?v=4").catch(() => {});
 if (window.location.protocol === "https:") import("/static/fastdl_datanodes.js?v=3").catch(() => {});
 import("/static/fastdl_auto_sync.js?v=12").catch(() => {});
-import("/static/fastdl_diagnostics.js?v=2").catch(() => {});
+import("/static/fastdl_diagnostics.js?v=3").catch(() => {});
 try {
   if (localStorage.getItem("fastdl-files-view")) openFileManager(true);
 } catch (error) {}
@@ -10463,7 +10463,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if action == "diagnostics-start":
                     self._start_diagnostics()
                 run = self.diagnostics.snapshot()
-                response = {"ok": True, "run": run}
+                response = {"ok": True, "run": run, "archive_diagnostics": True}
                 if run and (action == "diagnostics-start" or "windows" not in run["components"]):
                     response.update(self._windows_smb_paths())
                 self._send_json(response)

@@ -19,7 +19,7 @@ _labels = {
     "bridge": "Extension connection", "pairing": "Router pairing",
     "smb": "SMB download folder", "folder": "Sync folder", "mount": "Active mount",
     "filesystem": "Filesystem", "mount_setup": "Mount configuration",
-    "smb_mapping": "Download folder covered by SMB",
+    "smb_mapping": "Download folder covered by SMB", "archive_smb": "Windows access to secondary archives",
 }
 _descriptions = {
     "ok": "OK", "pending": "No result yet", "ready": "Available and writable",
@@ -39,6 +39,8 @@ _descriptions = {
     "mapped": "A configured SMB share covers this folder",
     "not_exported": "No configured SMB share covers this folder",
     "no_path": "Download folder is missing", "unknown": "Could not determine",
+    "not_configured": "No secondary archive shares found", "partial": "Only some checked archive shares were readable",
+    "some_unchecked": "The checked archives were readable; some are outside this run's probe limit",
 }
 _network_errors = (OSError, ValueError, http.client.HTTPException)
 
@@ -59,7 +61,7 @@ def _check_folder(path):
         return "unavailable"
 
 
-def _check_smb(path):
+def _check_smb(path, timeout=5):
     if not path:
         return "missing"
     if not _smb_slot.acquire(blocking=False):
@@ -81,9 +83,21 @@ def _check_smb(path):
 
     threading.Thread(target=probe, daemon=True).start()
     try:
-        return result.get(timeout=5)
+        return result.get(timeout=timeout)
     except queue.Empty:
         return "timeout"
+
+
+def _check_archive_shares(shares):
+    if not shares:
+        return "not_configured"
+    paths = list(dict.fromkeys(shares.values()))
+    results = [_check_smb(path, timeout=1.5) for path in paths[:3]]
+    if all(result == "readable" for result in results):
+        return "readable" if len(paths) <= 3 else "some_unchecked"
+    if "readable" in results:
+        return "partial"
+    return results[0] if all(result == results[0] for result in results) else "unreachable"
 
 
 def _check_updates(version):
@@ -124,6 +138,7 @@ def _report(run, version, checks):
         for check, value in component["checks"].items():
             description = _descriptions.get(value, value if check == "filesystem" else "Unknown")
             lines.append(f"  {_labels.get(check, check)}: {description}")
+        lines.extend(component.get("storage_lines", []))
     return "\n".join(lines)
 
 
@@ -164,6 +179,9 @@ def watch_diagnostics(stop, requests, events, get_profile, version):
             "smb": _check_smb(share),
             "updates": _check_updates(version),
         }
+        if response.get("archive_diagnostics"):
+            archive_shares = {**response.get("archive_shares", {}), **(profile or {}).get("archive_overrides", {})}
+            checks["archive_smb"] = _check_archive_shares(archive_shares)
         if router and run and pairing == "ok":
             try:
                 submitted = router.request("diagnostics-report", id=run["id"], version=version, checks=checks)
