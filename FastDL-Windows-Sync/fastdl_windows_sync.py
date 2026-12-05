@@ -55,6 +55,24 @@ class RouterRequestError(OSError):
         self.status = status
 
 
+class RouterTransportError(OSError):
+    def __init__(self, action, phase, cause):
+        self.action = action
+        self.phase = phase
+        self.windows_code = getattr(cause, "winerror", None)
+        if isinstance(cause, ConnectionRefusedError) or self.windows_code == 10061:
+            self.condition = "Connection refused"
+        elif isinstance(cause, TimeoutError) or self.windows_code == 10060:
+            self.condition = "Connection timed out"
+        else:
+            self.condition = "Connection failed"
+        super().__init__(f"FastDL router API ({action}, {phase}): {self.condition}.")
+
+
+class SMBSourceError(OSError):
+    pass
+
+
 class Router:
     def __init__(self, config, key=""):
         self.host = config["host"]
@@ -84,14 +102,28 @@ class Router:
         context.verify_mode = ssl.CERT_NONE
         conn = http.client.HTTPSConnection(self.host, self.port, context=context, timeout=5)
         try:
-            conn.connect()
+            for attempt in range(3):
+                try:
+                    conn.connect()
+                    break
+                except OSError as error:
+                    failure = RouterTransportError(body["action"], "connect", error)
+                    if attempt == 2 or failure.condition != "Connection refused":
+                        raise failure from error
+                    # The request has not been sent, so a reconnect cannot duplicate an action.
+                    conn.close()
+                    time.sleep(0.35 * (attempt + 1))
             peer = conn.sock.getpeercert(binary_form=True)
             if hashlib.sha256(peer).hexdigest() != self.fingerprint:
                 raise OSError("FastDL router certificate changed.")
-            conn.request("POST", "/api/auto-sync/client", json.dumps(body), headers)
-            response = conn.getresponse()
             try:
-                result = json.loads(response.read())
+                conn.request("POST", "/api/auto-sync/client", json.dumps(body), headers)
+                response = conn.getresponse()
+                raw = response.read()
+            except (OSError, http.client.HTTPException) as error:
+                raise RouterTransportError(body["action"], "request or response", error) from error
+            try:
+                result = json.loads(raw)
             except ValueError:
                 raise OSError("FastDL returned an invalid response.") from None
             if response.status != 200:
@@ -248,8 +280,17 @@ class Sync:
                     timer.cancel()
                     timer.join()
         if error is not None:
-            raise error
-        raise OSError("No SMB share covers this file. Check SMB paths in FastDL Sync.")
+            raise SMBSourceError(str(error)) from error
+        raise SMBSourceError("No SMB share covers this file. Check SMB paths in FastDL Sync.")
+
+    @contextlib.contextmanager
+    def open_smb_source(self, source):
+        try:
+            reader = source.open("rb")
+        except OSError as error:
+            raise SMBSourceError(str(error)) from error
+        with reader:
+            yield reader
 
     def report(self, force=False, allow_pending=False):
         if self.cancelled and self.cancelled():
@@ -345,7 +386,7 @@ class Sync:
         offset = record[2] if record and record[1] == identity and partial and record[2] <= partial.st_size else 0
         self.start_progress(entry, offset)
         checkpoint_at = offset
-        with self.keep_lease() as check, source.open("rb") as reader, part.open("r+b" if partial else "xb") as writer:
+        with self.keep_lease() as check, self.open_smb_source(source) as reader, part.open("r+b" if partial else "xb") as writer:
             if not same_open_file(os.fstat(reader.fileno()), previous):
                 raise OSError("The source changed before copying.")
             writer.truncate(offset)
@@ -357,7 +398,10 @@ class Sync:
                 while offset < entry["size"]:
                     check()
                     started = time.monotonic()
-                    chunk = reader.read(min(CHUNK, entry["size"] - offset))
+                    try:
+                        chunk = reader.read(min(CHUNK, entry["size"] - offset))
+                    except OSError as error:
+                        raise SMBSourceError(str(error)) from error
                     if not chunk:
                         raise OSError("The source ended before the expected size.")
                     check()
@@ -432,14 +476,15 @@ class Sync:
                 source, previous = self.probe_source(entry)
                 self.check_target_directory(target.parent, create=True)
             except OSError as error:
-                blocked.append(str(error))
+                blocked.append(error)
                 if family:
                     blocked_families.add(family)
                 continue
             self.copy(source, target, entry, previous, baseline)
             return f"Synced {entry['name']}"
         if blocked:
-            raise OSError(f"{len(blocked)} file(s) waiting for SMB. {blocked[0]}")
+            error_type = SMBSourceError if isinstance(blocked[0], SMBSourceError) else OSError
+            raise error_type(f"{len(blocked)} file(s) waiting for SMB. {blocked[0]}") from blocked[0]
         if not self.primary and not self.archives and not any(entry.get("smb_sources") for entry in catalog["entries"]):
             raise OSError("No SMB share found on the router. Check SMB paths in FastDL Sync.")
         self.report(force=True)

@@ -10,7 +10,7 @@ import time
 import urllib.error
 
 from fastdl_app_update import check_latest_release
-from fastdl_windows_sync import Router, RouterRequestError
+from fastdl_windows_sync import Router, RouterRequestError, RouterTransportError, SMBSourceError
 
 
 _smb_slot = threading.BoundedSemaphore(1)
@@ -123,7 +123,22 @@ def _pairing_error(error):
     return "unreachable"
 
 
-def _report(run, version, checks):
+def describe_sync_failure(error):
+    if isinstance(error, RouterTransportError):
+        code = f" (WinError {error.windows_code})" if type(error.windows_code) is int else ""
+        return f"Router API / {error.action} / {error.phase}: {error.condition}{code}"
+    if isinstance(error, RouterRequestError):
+        return f"Router API returned HTTP {error.status}"
+    if isinstance(error, SMBSourceError):
+        return "SMB source file could not be opened, read, or validated"
+    if str(error) == "FastDL router certificate changed.":
+        return "Router certificate changed"
+    if isinstance(error, PermissionError):
+        return "Permission denied during sync"
+    return "Sync failed after discovery; consult the local sync status for details"
+
+
+def _report(run, version, checks, last_failure=None):
     results = (run or {}).get("components", {})
     lines = ["FastDL diagnostics"]
     for name, component in (
@@ -139,10 +154,14 @@ def _report(run, version, checks):
             description = _descriptions.get(value, value if check == "filesystem" else "Unknown")
             lines.append(f"  {_labels.get(check, check)}: {description}")
         lines.extend(component.get("storage_lines", []))
+    if last_failure:
+        recorded_at, description = last_failure
+        minutes = max(0, int((time.monotonic() - recorded_at) // 60))
+        lines.append(f"  Last actual sync failure ({minutes} min ago): {description}")
     return "\n".join(lines)
 
 
-def watch_diagnostics(stop, requests, events, get_profile, version):
+def watch_diagnostics(stop, requests, events, get_profile, version, get_last_failure):
     last_run_id = None
     interval = 5
     while not stop.is_set():
@@ -203,4 +222,4 @@ def watch_diagnostics(stop, requests, events, get_profile, version):
                     break
                 stop.wait(2)
         if manual and not stop.is_set():
-            events.put(("diagnostics_ready", _report(run, version, checks)))
+            events.put(("diagnostics_ready", _report(run, version, checks, get_last_failure())))

@@ -20,7 +20,7 @@ import pystray
 from fastdl_windows_sync import HOME, FOLDER_CONFIG, Router, Sync, SyncStopped, pair_windows, protect
 from fastdl_version import APP_VERSION
 from fastdl_app_update import check_latest_release, download_update, start_replacement, watch_release_events
-from fastdl_diagnostics import watch_diagnostics
+from fastdl_diagnostics import describe_sync_failure, watch_diagnostics
 
 
 PROFILE = HOME / "windows-client.dpapi"
@@ -99,6 +99,11 @@ def merge_shares(profile, paths):
     }
 
 
+def pairing_id(profile):
+    profile = profile or {}
+    return profile.get("host"), profile.get("port"), profile.get("client")
+
+
 def worker(profile, stop, events):
     def report(progress):
         percent = int(100 * progress["bytes"] / progress["total"]) if progress["total"] else 100
@@ -122,6 +127,7 @@ def worker(profile, stop, events):
                     if now >= next_discovery:
                         paths = router.request("status")
                         sync.update_sources(merge_shares(profile, paths))
+                        events.put(("share_paths", pairing_id(profile), paths))
                         next_discovery = now + 60
                     result = sync.run_once()
                     if result.startswith("Synced "):
@@ -131,6 +137,7 @@ def worker(profile, stop, events):
                     sync.release()
                     delay = 2
                 except WORKER_ERRORS as error:
+                    events.put(("sync_failure", pairing_id(profile), (time.monotonic(), describe_sync_failure(error))))
                     sync.release()
                     next_discovery = 0
                     events.put(("status", str(error), "error"))
@@ -164,6 +171,8 @@ class TrayApplication:
         self.diagnostics_requests = queue.Queue(maxsize=1)
         self.diagnostics_window = None
         self.diagnostics_running = False
+        self.last_sync_failure = None
+        self.live_share_paths = None
         self.root.title(APP_TITLE)
         self.root.minsize(480, 310)
         self.photo = tk.PhotoImage(file=str(ICON))
@@ -197,7 +206,7 @@ class TrayApplication:
         threading.Thread(
             target=watch_diagnostics,
             args=(self.update_watcher_stop, self.diagnostics_requests, self.events,
-                  lambda: self.profile, APP_VERSION),
+                  lambda: self.profile, APP_VERSION, self.recent_sync_failure),
             daemon=True,
         ).start()
 
@@ -317,6 +326,12 @@ class TrayApplication:
                     self.check_for_updates()
                 elif action == "diagnostics_ready":
                     self.finish_diagnostics(args[0])
+                elif action == "sync_failure" and args[0] == pairing_id(self.profile):
+                    self.last_sync_failure = args[1]
+                elif action == "share_paths" and args[0] == pairing_id(self.profile):
+                    self.live_share_paths = args[0], args[1]
+                    if self.settings_open and args[0] == pairing_id(self.draft):
+                        self.share_description.set(self.detected_share_label())
                 elif action in ("paired", "pair_error"):
                     self.finish_pair(action, args[0])
         except queue.Empty:
@@ -340,9 +355,11 @@ class TrayApplication:
             self.worker_thread.start()
 
     def worker_entry(self):
+        profile = self.profile
         try:
-            worker(self.profile, self.stop_worker, self.events)
+            worker(profile, self.stop_worker, self.events)
         except WORKER_ERRORS as error:
+            self.events.put(("sync_failure", pairing_id(profile), (time.monotonic(), describe_sync_failure(error))))
             self.events.put(("status", str(error), "error"))
             self.stop_worker.wait(12)
 
@@ -472,6 +489,24 @@ class TrayApplication:
         self.root.clipboard_append(self.diagnostics_text.get("1.0", "end-1c"))
         self.diagnostics_status.set("Report copied.")
 
+    def recent_sync_failure(self):
+        last = self.last_sync_failure
+        return last if last and time.monotonic() - last[0] <= 1800 else None
+
+    def detected_download_share(self):
+        if self.live_share_paths and self.live_share_paths[0] == pairing_id(self.draft):
+            paths = self.live_share_paths[1]
+            return paths.get("downloads_share") or paths.get("primary_share")
+        return (self.draft or {}).get("primary_share")
+
+    def detected_share_label(self):
+        found = self.detected_download_share()
+        if self.live_share_paths and self.live_share_paths[0] == pairing_id(self.draft):
+            detail = found or "No share reported by the router"
+        else:
+            detail = f"Saved: {found}" if found else "Waiting for live share discovery"
+        return f"Downloads source (optional override) · {detail}"
+
     def connection_label(self):
         return (f"Paired with {self.draft['host']}. Paste a new code to change routers." if self.draft else
                 "Paste a pairing code from FastDL Settings.")
@@ -487,8 +522,8 @@ class TrayApplication:
             child.destroy()
         profile = self.draft or {}
         self.primary = tk.StringVar(value=profile.get("primary_override", ""))
-        found = profile.get("primary_share") or "No share detected"
-        ttk.Label(self.share_frame, text=f"Downloads source (optional override) · {found}", wraplength=420).grid(sticky="w")
+        self.share_description = tk.StringVar(value=self.detected_share_label())
+        ttk.Label(self.share_frame, textvariable=self.share_description, wraplength=420).grid(sticky="w")
         ttk.Entry(self.share_frame, textvariable=self.primary).grid(sticky="ew", pady=(3, 6))
         ttk.Button(self.share_frame, text="Open SMB in Explorer",
                    command=self.open_primary_share).grid(sticky="w", pady=(0, 6))
@@ -506,7 +541,7 @@ class TrayApplication:
     def open_primary_share(self):
         try:
             profile = self.draft or {}
-            path = check_share(self.primary.get()) or profile.get("primary_share")
+            path = check_share(self.primary.get()) or self.detected_download_share()
             if not path and profile.get("host"):
                 path = "\\\\" + profile["host"]
             if not path:
@@ -569,6 +604,9 @@ class TrayApplication:
         except (OSError, ValueError) as error:
             messagebox.showerror(APP_NAME, str(error), parent=self.root)
             return
+        if pairing_id(profile) != pairing_id(self.profile):
+            self.last_sync_failure = None
+            self.live_share_paths = None
         self.profile = self.draft = profile
         self.stop_current_worker()
         self.set_status("Paused on this PC." if self.local_pause else "Connecting to FastDL…")
