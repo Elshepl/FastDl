@@ -9,7 +9,41 @@ permissions:
   contents: write
 
 jobs:
+  detect-changes:
+    runs-on: ubuntu-latest
+    outputs:
+      extension: ${{ steps.scope.outputs.extension }}
+      windows: ${{ steps.scope.outputs.windows }}
+    steps:
+      - name: Check out release history
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Identify changed components
+        id: scope
+        shell: bash
+        run: |
+          set -euo pipefail
+          previous_tag="$(git tag --list 'v*' --sort=-version:refname | grep -Fxv "$GITHUB_REF_NAME" | head -n 1 || true)"
+          if [[ -z "$previous_tag" ]]; then
+            echo 'extension=true' >> "$GITHUB_OUTPUT"
+            echo 'windows=true' >> "$GITHUB_OUTPUT"
+          else
+            if git diff --quiet "$previous_tag" "$GITHUB_SHA" -- FastDL-ISP-Extension-Encrypted.zip; then
+              echo 'extension=false' >> "$GITHUB_OUTPUT"
+            else
+              echo 'extension=true' >> "$GITHUB_OUTPUT"
+            fi
+            if git diff --quiet "$previous_tag" "$GITHUB_SHA" -- FastDL-Windows-Sync/; then
+              echo 'windows=false' >> "$GITHUB_OUTPUT"
+            else
+              echo 'windows=true' >> "$GITHUB_OUTPUT"
+            fi
+          fi
+
   release:
+    needs: detect-changes
     runs-on: ubuntu-latest
     steps:
       - name: Check out source
@@ -33,10 +67,12 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           sha256sum fastdl-router-update.zip > fastdl-router-update.zip.sha256
           mkdir -p release-assets
-          extension_asset="FastDL-ISP-Extension-${version}-Encrypted.zip"
-          cp "$GITHUB_WORKSPACE/FastDL-ISP-Extension-Encrypted.zip" "release-assets/$extension_asset"
+          if [[ "${{ needs.detect-changes.outputs.extension }}" == 'true' ]]; then
+            extension_asset="FastDL-ISP-Extension-${version}-Encrypted.zip"
+            cp "$GITHUB_WORKSPACE/FastDL-ISP-Extension-Encrypted.zip" "release-assets/$extension_asset"
+            sha256sum "release-assets/$extension_asset" > "release-assets/$extension_asset.sha256"
+          fi
           mv fastdl-router-update.zip fastdl-router-update.zip.sha256 release-assets/
-          sha256sum "release-assets/$extension_asset" > "release-assets/$extension_asset.sha256"
 
       - name: Upload router and extension packages
         uses: actions/upload-artifact@v4
@@ -46,6 +82,8 @@ jobs:
           if-no-files-found: error
 
   build-windows:
+    needs: detect-changes
+    if: needs.detect-changes.outputs.windows == 'true'
     runs-on: windows-latest
     steps:
       - name: Check out source
@@ -71,6 +109,7 @@ jobs:
 
   publish:
     needs: [release, build-windows]
+    if: always() && needs.release.result == 'success' && (needs.build-windows.result == 'success' || needs.build-windows.result == 'skipped')
     runs-on: ubuntu-latest
     steps:
       - name: Download release packages

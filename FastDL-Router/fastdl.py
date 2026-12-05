@@ -6184,6 +6184,7 @@ HTML_PAGE = r'''<!DOCTYPE html>
   #fastdlUpdateBtn[hidden] { display: none; }
   #fastdlUpdateBtn[data-state="available"] { background: color-mix(in srgb, var(--yellow) 18%, var(--panel)); }
   #fastdlUpdateBtn[data-state="busy"] { opacity: .7; }
+  #downloadsView .aq-rail > #fastdlUpdateBtn { width: 100%; justify-content: center; }
   #fileManagerBtn {
     height: 34px; padding: 0 8px; white-space: nowrap;
     background: #1d4ed8; border-color: #1d4ed8; color: #fff; font-size: 12px;
@@ -6505,7 +6506,7 @@ HTML_PAGE = r'''<!DOCTYPE html>
   .ui-extra { display: none; }
   .ui-quick-controls { display: contents; }
 </style>
-<link rel="stylesheet" href="/static/fastdl_themes.css?v=8">
+<link rel="stylesheet" href="/static/fastdl_themes.css?v=9">
 <link rel="stylesheet" href="/static/fastdl_isp.css?v=7">
 <style media="(max-width: 600px) and (orientation: portrait) and (pointer: coarse)">
   html #downloadsView { padding: 10px 12px 16px; }
@@ -9056,6 +9057,7 @@ function mountAuroraWorkspace(view) {
     const rail=el('aside','aq-rail');rail.setAttribute('aria-label','Download navigation');
     const railBrand=el('div','aq-brand');rail.append(railBrand);
     move(view.querySelector('.brand > :first-child'),railBrand);
+    move(document.getElementById('fastdlUpdateBtn'),rail);
     const railTools=el('div','aq-rail-tools');rail.append(railTools);
     move(view.querySelector('.controls > .primary'),railTools);
     const moveControl=document.getElementById('fastdlMoveControl');
