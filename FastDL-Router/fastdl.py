@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 import collections
 import contextlib
+from functools import lru_cache
 import http.client
 import http.server
 import ipaddress
@@ -51,6 +52,10 @@ try:
     from fastdl_diagnostics import Diagnostics
 except ImportError:
     Diagnostics = None
+try:
+    import fastdl_mounts
+except ImportError:
+    fastdl_mounts = None
 
 APP_PORT = 6880
 SERVICE_INSTANCE_ID = uuid.uuid4().hex
@@ -6375,6 +6380,7 @@ HTML_PAGE = r'''<!DOCTYPE html>
     color: var(--text); background: var(--panel); border: 1px solid var(--border);
   }
   #fastdlDiagnosticsReport[hidden] { display: none; }
+  #fastdlDiagnosticsPathsText { white-space: pre-wrap; overflow-wrap: anywhere; }
   #settingsModal .settings-panel {
     display: grid; gap: 9px; padding: 10px 11px;
     background: var(--panel2); border: 1px solid var(--border); border-radius: 10px;
@@ -7333,6 +7339,10 @@ html[data-ui="n-aurora"] #downloadsView .aq-stats:has(#diskSecondaryPill:not([hi
           </div>
           <div id="fastdlDiagnosticsStatus" class="settings-note" role="status"></div>
           <textarea id="fastdlDiagnosticsReport" aria-label="Diagnostics report" readonly hidden></textarea>
+          <details id="fastdlDiagnosticsPaths" hidden>
+            <summary>Storage paths on this router</summary>
+            <div class="settings-note" id="fastdlDiagnosticsPathsText"></div>
+          </details>
         </div>
       </section>
     </div>
@@ -8927,7 +8937,7 @@ syncDestinationButton.addEventListener("click", async () => {
 async function openFileManager(restore = false) {
   fileManagerButton.disabled = true;
   try {
-    const files = await import("/static/fastdl_files.js?v=addons-7");
+    const files = await import("/static/fastdl_files.js?v=addons-8");
     await files.open(document.getElementById("downloadsView"), fileManagerButton, restore);
   } catch (error) {
     if (!restore) alert("File Manager is unavailable. Check that its files are installed alongside FastDL.py.");
@@ -8949,7 +8959,7 @@ import("/static/fastdl_isp.js?v=10").catch(() => {});
 import("/static/fastdl_fuckingfast.js?v=4").catch(() => {});
 if (window.location.protocol === "https:") import("/static/fastdl_datanodes.js?v=3").catch(() => {});
 import("/static/fastdl_auto_sync.js?v=12").catch(() => {});
-import("/static/fastdl_diagnostics.js?v=1").catch(() => {});
+import("/static/fastdl_diagnostics.js?v=2").catch(() => {});
 try {
   if (localStorage.getItem("fastdl-files-view")) openFileManager(true);
 } catch (error) {}
@@ -9612,7 +9622,7 @@ mountAuroraWater(document.getElementById("downloadsView"), () => document.docume
 '''
 
 
-def _samba_share_paths(config_file="/etc/samba/smb.conf"):
+def _samba_share_paths(config_file=None):
     sections = {}
     seen = set()
 
@@ -9640,26 +9650,43 @@ def _samba_share_paths(config_file="/etc/samba/smb.conf"):
             if key == "path" and section.lower() != "global" and value.startswith("/") and "%" not in value:
                 sections[section] = os.path.realpath(value)
 
-    read_config(config_file)
+    if config_file is not None:
+        read_config(config_file)
+    else:
+        for candidate in ("/etc/samba/smb.conf", "/var/etc/smb.conf", "/etc/ksmbd/ksmbd.conf"):
+            read_config(candidate)
+            if sections:
+                break
     return sections
 
 
-def _samba_paths_for(host, root, shares):
+def _samba_paths_for(host, root, shares, mounts=()):
     if not root or root == "/":
         return []
-    matches = [(path, name) for name, path in shares.items()
-               if path != "/" and not re.search(r'[\\/:*?"<>|\x00-\x1f]', name)
-               and (root == path or root.startswith(path + "/"))]
+    root = os.path.realpath(root)
     paths = []
-    for share, name in sorted(matches, key=lambda match: -len(match[0])):
-        relative = os.path.relpath(root, share)
-        path = "\\\\" + host + "\\" + name
-        paths.append(path if relative == "." else path + "\\" + relative.replace("/", "\\"))
+    for name, share in sorted(shares.items(), key=lambda item: -len(item[1])):
+        if share == "/" or re.search(r'[\\/:*?"<>|\x00-\x1f]', name):
+            continue
+        if fastdl_mounts:
+            relative = fastdl_mounts.share_relative(root, share, mounts)
+        else:
+            relative = os.path.relpath(root, share) if root == share or root.startswith(share + "/") else None
+        if relative is not None:
+            unc = "\\\\" + host + "\\" + name
+            paths.append(unc if relative in ("", ".") else unc + "\\" + relative.replace("/", "\\"))
     return paths
 
 
-def _samba_path_for(host, root, shares):
-    return next(iter(_samba_paths_for(host, root, shares)), "")
+def _samba_source_resolver(host):
+    shares = _samba_share_paths()
+    mounts = fastdl_mounts.read_mounts() if shares and fastdl_mounts else ()
+
+    @lru_cache(maxsize=256)
+    def resolve(folder):
+        return _samba_paths_for(host, folder, shares, mounts)
+
+    return resolve
 
 
 def _windows_sync_credential(key, client):
@@ -9735,7 +9762,11 @@ class AutoSyncState:
         if not self.manual or self.manual["state"] not in ("queued", "running"):
             return False
         if self.manual["deadline"] < time.monotonic():
-            self.manual.update(state="error", error="Windows FastDL Sync stopped responding.")
+            if self.manual["client"] is None:
+                message = "No paired Windows Sync client picked up this job. Check that the EXE is running and paired with this router."
+            else:
+                message = "Windows Sync accepted the job but did not finish checking the SMB source or reporting progress."
+            self.manual.update(state="error", error=message)
             return False
         return True
 
@@ -9759,6 +9790,7 @@ class AutoSyncState:
                 current["state"] = "canceled"
             result = {key: current.get(key) for key in ("id", "state", "index", "copied", "skipped", "error")}
             result["total"] = len(current["entries"])
+            result["accepted"] = current["client"] is not None
             result["progress"] = self.progress if current["state"] == "running" and self.client == current["client"] else None
             return result
 
@@ -10012,7 +10044,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if self.diagnostics is None or not ipaddress.ip_address(self.client_address[0]).is_private:
                 self._send_json({"ok": False}, 403)
             else:
-                self._send_json({"ok": True, "run": self.diagnostics.snapshot()})
+                self._send_json({"ok": True, "run": self.diagnostics.snapshot(include_local=True)})
         elif path_only == "/api/update/version":
             version = fastdl_update.current_version(os.path.dirname(SCRIPT_PATH)) if fastdl_update else None
             self._send_json({"version": version})
@@ -10145,7 +10177,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if not isinstance(body, dict):
                     raise ValueError("Invalid diagnostics request.")
                 if body.get("action") == "start":
-                    run = self.diagnostics.start(self.manager, os.path.dirname(SCRIPT_PATH))
+                    run = self._start_diagnostics()
                     self._send_json({"ok": True, "run": run})
                 elif body.get("action") == "extension":
                     self._send_json({"ok": self.diagnostics.submit("extension", body)})
@@ -10429,7 +10461,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._send_json({"ok": self.diagnostics.submit("windows", body)})
                     return
                 if action == "diagnostics-start":
-                    self.diagnostics.start(self.manager, os.path.dirname(SCRIPT_PATH))
+                    self._start_diagnostics()
                 run = self.diagnostics.snapshot()
                 response = {"ok": True, "run": run}
                 if run and (action == "diagnostics-start" or "windows" not in run["components"]):
@@ -10441,9 +10473,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 result.update(self._windows_smb_paths())
             if body["action"] == "catalog" and result["available"] and not result.get("manual_job"):
                 host = self.connection.getsockname()[0]
-                shares = _samba_share_paths()
                 result.update(self.file_manager._completed_sync_files(
-                    include_archive=True, smb_paths=lambda folder: _samba_paths_for(host, folder, shares)))
+                    include_archive=True, smb_paths=_samba_source_resolver(host)))
                 if body.get("relative_paths") is not True:
                     result["entries"] = [entry for entry in result["entries"] if len(entry["relative"]) == 1]
         except self.file_manager_error as error:
@@ -10456,17 +10487,23 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def _windows_smb_paths(self):
         host = self.connection.getsockname()[0]
-        shares = _samba_share_paths()
+        resolve = _samba_source_resolver(host)
         primary, downloads, *_ = self.file_manager.snapshot()
-        primary_share = _samba_path_for(host, primary, shares)
+        primary_share = next(iter(resolve(primary)), "")
+        downloads_share = next(iter(resolve(downloads)), "")
         prefix = []
         if not primary_share and primary and downloads.startswith(primary + "/"):
-            primary_share = _samba_path_for(host, downloads, shares)
+            primary_share = downloads_share
             if primary_share:
                 prefix = os.path.relpath(downloads, primary).split(os.sep)
-        archives = {storage_id: _samba_path_for(host, self.file_manager.archive_root(storage_id), shares)
+        archives = {storage_id: next(iter(resolve(self.file_manager.archive_root(storage_id))), "")
                     for storage_id in self.file_manager.secondary_mounts()}
-        return {"primary_share": primary_share, "primary_path_prefix": prefix, "archive_shares": archives}
+        return {"primary_share": primary_share, "downloads_share": downloads_share,
+                "primary_path_prefix": prefix, "archive_shares": archives}
+
+    def _start_diagnostics(self):
+        return self.diagnostics.start(self.manager, os.path.dirname(SCRIPT_PATH),
+                                      _samba_source_resolver(self.connection.getsockname()[0]))
 
     def _create_windows_pairing(self, key, session, trusted_device):
         if not trusted_device:
@@ -10695,8 +10732,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 try:
                     if body["action"] == "smb-manual-start":
                         host = self.connection.getsockname()[0]
-                        shares = _samba_share_paths()
-                        entries = self.file_manager.smb_manual_entries(body, lambda folder: _samba_paths_for(host, folder, shares))
+                        entries = self.file_manager.smb_manual_entries(body, _samba_source_resolver(host))
                         result = self.auto_sync.manual_status(entries=entries)
                     else:
                         result = self.auto_sync.manual_status(job=body.get("job", ""),

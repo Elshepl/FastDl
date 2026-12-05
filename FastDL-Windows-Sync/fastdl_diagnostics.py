@@ -17,7 +17,9 @@ _smb_slot = threading.BoundedSemaphore(1)
 _labels = {
     "service": "FastDL service", "storage": "Download storage", "updates": "Update check",
     "bridge": "Extension connection", "pairing": "Router pairing",
-    "smb": "Primary SMB share", "folder": "Sync folder",
+    "smb": "SMB download folder", "folder": "Sync folder", "mount": "Active mount",
+    "filesystem": "Filesystem", "mount_setup": "Mount configuration",
+    "smb_mapping": "Download folder covered by SMB",
 }
 _descriptions = {
     "ok": "OK", "pending": "No result yet", "ready": "Available and writable",
@@ -30,6 +32,13 @@ _descriptions = {
     "unsupported": "The router does not support this diagnostics request",
     "background_unavailable": "The extension background process did not respond",
     "router_unreachable": "The extension could not reach the FastDL diagnostics endpoint",
+    "mounted": "Mounted", "internal": "Resolves to internal or virtual router storage",
+    "read_only": "Mounted read-only", "fstab_configured": "Mount point listed in OpenWrt fstab",
+    "not_in_fstab": "Mounted; not listed in OpenWrt fstab",
+    "subtree": "Mounted filesystem subtree (for example a bind mount or subvolume)",
+    "mapped": "A configured SMB share covers this folder",
+    "not_exported": "No configured SMB share covers this folder",
+    "no_path": "Download folder is missing", "unknown": "Could not determine",
 }
 _network_errors = (OSError, ValueError, http.client.HTTPException)
 
@@ -113,7 +122,8 @@ def _report(run, version, checks):
             continue
         lines.append(f"{name} v{component['version']}")
         for check, value in component["checks"].items():
-            lines.append(f"  {_labels.get(check, check)}: {_descriptions.get(value, 'Unknown')}")
+            description = _descriptions.get(value, value if check == "filesystem" else "Unknown")
+            lines.append(f"  {_labels.get(check, check)}: {description}")
     return "\n".join(lines)
 
 
@@ -145,7 +155,7 @@ def watch_diagnostics(stop, requests, events, get_profile, version):
         run = response.get("run")
         if not manual and (not run or last_run_id == run["id"] or "windows" in run["components"]):
             continue
-        share = (profile or {}).get("primary_override") or response.get("primary_share")
+        share = (profile or {}).get("primary_override") or response.get("downloads_share") or response.get("primary_share")
         if not share and pairing != "ok":
             share = (profile or {}).get("primary_share")
         checks = {

@@ -1378,7 +1378,8 @@ function createManager(downloads, launcher) {
           const progress = current.progress;
           const fraction = progress?.total ? progress.bytes / progress.total : 0;
           const percent = Math.floor(100 * (current.index + fraction) / current.total);
-          syncStage.textContent = current.state === "queued" ? "Waiting for Windows FastDL Sync…"
+          syncStage.textContent = current.state === "queued"
+            ? (current.accepted ? "Windows connected · Checking SMB source…" : "Waiting for Windows FastDL Sync…")
             : current.state === "done" ? "SMB sync complete"
             : current.state === "canceled" ? "SMB sync canceled"
             : progress?.stage === "waiting" ? "SMB share is responding slowly…" : "Syncing over SMB…";

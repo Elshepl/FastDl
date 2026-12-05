@@ -2,11 +2,15 @@ const startButton = document.getElementById("fastdlDiagnosticsStart");
 const copyButton = document.getElementById("fastdlDiagnosticsCopy");
 const status = document.getElementById("fastdlDiagnosticsStatus");
 const report = document.getElementById("fastdlDiagnosticsReport");
+const storagePaths = document.getElementById("fastdlDiagnosticsPaths");
+const storagePathsText = document.getElementById("fastdlDiagnosticsPathsText");
 const endpoint = "/api/diagnostics";
 const components = { router: "Router", extension: "Browser extension", windows: "Windows Sync" };
 const labels = {
   service: "FastDL service", storage: "Download storage", updates: "Update check",
   bridge: "Extension connection", pairing: "Router pairing", smb: "Primary SMB share", folder: "Sync folder",
+  mount: "Active mount", filesystem: "Filesystem", mount_setup: "Mount configuration",
+  smb_mapping: "Download folder covered by SMB",
 };
 const descriptions = {
   ok: "OK", pending: "Checking…", ready: "Available and writable",
@@ -16,6 +20,13 @@ const descriptions = {
   timeout: "Did not respond in time", limited: "GitHub temporarily limited requests",
   background_unavailable: "The extension background process did not respond",
   router_unreachable: "The extension could not reach the FastDL diagnostics endpoint",
+  mounted: "Mounted", internal: "Resolves to internal or virtual router storage",
+  read_only: "Mounted read-only", fstab_configured: "Mount point listed in OpenWrt fstab",
+  not_in_fstab: "Mounted; not listed in OpenWrt fstab",
+  subtree: "Mounted filesystem subtree (for example a bind mount or subvolume)",
+  mapped: "A configured SMB share covers this folder",
+  not_exported: "No configured SMB share covers this folder",
+  no_path: "Download folder is missing", unknown: "Could not determine",
 };
 let displayed = null;
 let displayDeadline = 0;
@@ -44,12 +55,20 @@ function showReport(run, finished) {
     }
     lines.push(`${title} v${result.version}`);
     for (const [check, value] of Object.entries(result.checks)) {
-      lines.push(`  ${labels[check]}: ${descriptions[value] || "Unknown"}`);
+      lines.push(`  ${labels[check]}: ${descriptions[value] || (check === "filesystem" ? value : "Unknown")}`);
     }
   }
   report.value = lines.join("\n");
   report.hidden = false;
   copyButton.hidden = !finished;
+  const paths = run?.storage_details;
+  storagePaths.hidden = !paths;
+  if (paths) {
+    storagePathsText.textContent = [
+      ["Configured download folder", paths.configured_path], ["Resolved folder", paths.resolved_path],
+      ["Mount point", paths.mountpoint], ["Root in filesystem", paths.filesystem_root],
+    ].filter(([, value]) => value).map(([label, value]) => `${label}: ${value}`).join("\n");
+  }
 }
 
 function probeExtension(run) {
@@ -100,6 +119,8 @@ startButton.addEventListener("click", async () => {
   startButton.disabled = true;
   copyButton.hidden = true;
   report.hidden = true;
+  storagePaths.hidden = true;
+  storagePaths.open = false;
   status.textContent = "Checking FastDL components…";
   try {
     const result = await request({ action: "start" });
