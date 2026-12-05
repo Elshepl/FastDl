@@ -422,6 +422,7 @@ html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-shell {
 html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-rail {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: minmax(36px, auto);
   align-items: center;
   gap: 10px;
   padding: 8px var(--phone-gutter) 0;

@@ -151,9 +151,7 @@ jobs:
         run: |
           set -euo pipefail
           topic="$(python3 -c 'import json; print(json.load(open("fastdl-update-channel.json", encoding="utf-8"))["topic"])')"
-          if ! curl --fail --silent --show-error --retry 5 --retry-delay 2 \
+          curl --fail --silent --show-error --retry 5 --retry-delay 2 \
             --connect-timeout 10 --max-time 30 \
             -H 'Title: FastDL update published' \
-            -d "$GITHUB_REF_NAME" "https://ntfy.sh/$topic"; then
-            echo 'Push relay unavailable; FastDL clients will still check for updates when opened.'
-          fi
+            -d "$GITHUB_REF_NAME" "https://ntfy.sh/$topic"

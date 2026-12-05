@@ -6510,7 +6510,7 @@ HTML_PAGE = r'''<!DOCTYPE html>
   .ui-extra { display: none; }
   .ui-quick-controls { display: contents; }
 </style>
-<link rel="stylesheet" href="/static/fastdl_themes.css?v=10">
+<link rel="stylesheet" href="/static/fastdl_themes.css?v=11">
 <link rel="stylesheet" href="/static/fastdl_isp.css?v=7">
 <style media="(max-width: 600px) and (orientation: portrait) and (pointer: coarse)">
   html #downloadsView { padding: 10px 12px 16px; }
@@ -8784,10 +8784,12 @@ document.addEventListener("visibilitychange", () => {
 document.getElementById("settingsBtn").addEventListener("click", openSettingsModal);
 const fastdlUpdateButton = document.getElementById("fastdlUpdateBtn");
 async function checkFastDLUpdate() {
+  if (fastdlUpdateButton.disabled) return;
   try {
     const response = await fetch("/api/update", { cache: "no-store" });
     const state = await response.json();
     if (!response.ok || !state.ok) throw new Error(state.error || "Update check failed.");
+    if (fastdlUpdateButton.disabled) return;
     if (!state.update_available) {
       fastdlUpdateButton.hidden = true;
       return;
@@ -8797,22 +8799,42 @@ async function checkFastDLUpdate() {
     fastdlUpdateButton.textContent = `Update available · ${state.latest_version}`;
     fastdlUpdateButton.title = state.release_notes || `Install FastDL ${state.latest_version}`;
   } catch (error) {
-    fastdlUpdateButton.hidden = true;
+    if (!fastdlUpdateButton.disabled) fastdlUpdateButton.hidden = true;
   }
+}
+async function waitForFastDLVersion(version) {
+  const deadline = Date.now() + 120000;
+  while (Date.now() < deadline) {
+    await new Promise(resolve => setTimeout(resolve, 2000));
+    try {
+      const response = await fetch("/api/update/version", {
+        cache: "no-store", signal: AbortSignal.timeout(4000)
+      });
+      if (response.ok && (await response.json()).version === version) return;
+    } catch (error) {
+      // The service may be offline while restarting.
+    }
+  }
+  throw new Error("FastDL could not confirm the update. Reopen this page to check the installed version.");
 }
 fastdlUpdateButton.addEventListener("click", async () => {
   if (!confirm("Install the FastDL router update now? FastDL will restart; active downloads will pause and resume after restart.")) return;
   fastdlUpdateButton.disabled = true;
   fastdlUpdateButton.dataset.state = "busy";
-  fastdlUpdateButton.textContent = "Preparing update…";
+  fastdlUpdateButton.textContent = "Updating…";
   try {
     const response = await fetch("/api/update", {
       method: "POST", headers: { "Content-Type": "application/json", "X-FastDL-UI": "1" }, body: "{}"
     });
     const result = await response.json();
     if (!response.ok || !result.ok) throw new Error(result.error || "Could not start the update.");
-    fastdlUpdateButton.textContent = result.message || "Restarting FastDL…";
-    setTimeout(() => location.reload(), 12000);
+    if (!result.version) {
+      fastdlUpdateButton.disabled = false;
+      checkFastDLUpdate();
+      return;
+    }
+    await waitForFastDLVersion(result.version);
+    location.reload();
   } catch (error) {
     alert(error.message);
     fastdlUpdateButton.disabled = false;
@@ -8820,9 +8842,13 @@ fastdlUpdateButton.addEventListener("click", async () => {
   }
 });
 checkFastDLUpdate();
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden) checkFastDLUpdate();
+});
 const fastdlUpdateTopic = "__FASTDL_UPDATE_TOPIC__";
 if (fastdlUpdateTopic) {
   const releaseEvents = new EventSource(`https://ntfy.sh/${fastdlUpdateTopic}/sse`);
+  releaseEvents.addEventListener("open", checkFastDLUpdate);
   releaseEvents.addEventListener("message", event => {
     try {
       const notice = JSON.parse(event.data);
@@ -9934,6 +9960,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._safe_write(icon)
         elif path_only == "/api/state":
             self._send_json(self.manager.get_snapshot())
+        elif path_only == "/api/update/version":
+            version = fastdl_update.current_version(os.path.dirname(SCRIPT_PATH)) if fastdl_update else None
+            self._send_json({"version": version})
         elif path_only == "/api/update":
             if not fastdl_update:
                 self._send_json({"ok": False, "error": "Router updates are not installed on this FastDL version."}, 503)
