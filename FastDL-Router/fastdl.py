@@ -6184,8 +6184,8 @@ HTML_PAGE = r'''<!DOCTYPE html>
   #fastdlUpdateBtn[hidden] { display: none; }
   #fastdlUpdateBtn[data-state="available"] { background: color-mix(in srgb, var(--yellow) 18%, var(--panel)); }
   #fastdlUpdateBtn[data-state="busy"] { opacity: .7; }
-  #downloadsView .aq-rail > #fastdlUpdateBtn { width: 100%; justify-content: center; }
-  html[data-ui="n-aurora"] #downloadsView .aq-rail > #fastdlUpdateBtn {
+  #downloadsView .aq-shell #fastdlUpdateBtn { width: 100%; justify-content: center; }
+  html[data-ui="n-aurora"] #downloadsView .aq-shell #fastdlUpdateBtn {
     box-sizing: border-box; min-width: 0; max-width: 100%; height: auto; min-height: 40px;
     padding: 8px; line-height: 1.25; white-space: normal; text-align: center; overflow-wrap: anywhere;
   }
@@ -8989,6 +8989,11 @@ function mountAuroraWorkspace(view) {
   function positionWorkspace() {
     root.toggleAttribute('data-fastdl-phone',phone.matches);
     if (!shell) return;
+    if (phone.matches) {
+      shell.querySelector('.aq-brand').after(fastdlUpdateButton);
+    } else {
+      shell.querySelector('.aq-rail-foot .fastdl-header-actions').prepend(fastdlUpdateButton);
+    }
     const connections=shell.querySelector('.aq-connections');
     const limits=shell.querySelector('.aq-transfer-settings');
     const inspector=shell.querySelector('.aq-inspector');
@@ -9096,7 +9101,6 @@ function mountAuroraWorkspace(view) {
     const rail=el('aside','aq-rail');rail.setAttribute('aria-label','Download navigation');
     const railBrand=el('div','aq-brand');rail.append(railBrand);
     move(view.querySelector('.brand > :first-child'),railBrand);
-    move(document.getElementById('fastdlUpdateBtn'),rail);
     const railTools=el('div','aq-rail-tools');rail.append(railTools);
     move(view.querySelector('.controls > .primary'),railTools);
     const moveControl=document.getElementById('fastdlMoveControl');
