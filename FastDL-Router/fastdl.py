@@ -6510,7 +6510,7 @@ HTML_PAGE = r'''<!DOCTYPE html>
   .ui-extra { display: none; }
   .ui-quick-controls { display: contents; }
 </style>
-<link rel="stylesheet" href="/static/fastdl_themes.css?v=9">
+<link rel="stylesheet" href="/static/fastdl_themes.css?v=10">
 <link rel="stylesheet" href="/static/fastdl_isp.css?v=7">
 <style media="(max-width: 600px) and (orientation: portrait) and (pointer: coarse)">
   html #downloadsView { padding: 10px 12px 16px; }

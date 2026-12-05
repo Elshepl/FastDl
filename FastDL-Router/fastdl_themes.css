@@ -443,17 +443,13 @@ html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-rail > #fastdlUpd
   text-overflow: ellipsis;
   font-size: clamp(10px, 2.8vw, 12px);
 }
-html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-rail-tools,
-html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-shell .ui-filters:not([hidden]) {
-  grid-column: 1 / -1;
-}
 html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-shell:has(#fastdlFiles:not([hidden])) > .aq-rail,
 html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView :is(.aq-rail-foot, .aq-inspector, .aq-rail > .aq-eyebrow) {
   display: none;
 }
 html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-brand .fastdl-brand-name { font-size: 22px; }
 html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-rail-tools {
-  grid-column: 1;
+  grid-column: 1 / -1;
   grid-template-columns: 1.24fr repeat(2, minmax(0, 1fr));
   gap: 7px;
   margin: 0;
@@ -487,7 +483,7 @@ html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .rail-tool-panel[popo
 html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-shell .ui-filters:not([hidden]) {
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  grid-column: 1;
+  grid-column: 1 / -1;
   gap: 4px;
 }
 html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-shell .ui-filters button {
