@@ -16,6 +16,7 @@
 
 # Packaged releases are generated from source and uploaded as release assets.
 /*.zip
+!/FastDL-ISP-Extension-Encrypted.zip
 /*.rar
 /FastDL-Router/*.zip
 /FastDL-Router/*.rar

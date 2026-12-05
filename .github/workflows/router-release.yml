@@ -33,7 +33,10 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           sha256sum fastdl-router-update.zip > fastdl-router-update.zip.sha256
           mkdir -p release-assets
+          extension_asset="FastDL-ISP-Extension-${version}-Encrypted.zip"
+          cp "$GITHUB_WORKSPACE/FastDL-ISP-Extension-Encrypted.zip" "release-assets/$extension_asset"
           mv fastdl-router-update.zip fastdl-router-update.zip.sha256 release-assets/
+          sha256sum "release-assets/$extension_asset" > "release-assets/$extension_asset.sha256"
 
       - name: Upload router and extension packages
         uses: actions/upload-artifact@v4
@@ -76,6 +79,17 @@ jobs:
           pattern: release-assets-*
           path: release-assets
           merge-multiple: true
+
+      - name: Remove the earlier unencrypted v1.0.0 release
+        if: github.ref_name == 'v1.7.0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          release_id="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.0.0" --jq .id 2>/dev/null || true)"
+          if [[ -n "$release_id" ]]; then
+            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${release_id}"
+          fi
 
       - name: Publish router release
         uses: softprops/action-gh-release@v2
