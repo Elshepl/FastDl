@@ -6252,6 +6252,10 @@ HTML_PAGE = r'''<!DOCTYPE html>
   button.danger { color: var(--red); }
   button.danger-solid { background: var(--red); border-color: var(--red); color: #fff; }
   button.danger-solid:hover { filter: brightness(1.1); }
+  #settingsModal #restartBtn {
+    background: var(--red); border-color: var(--red); color: #fff;
+  }
+  #settingsModal #restartBtn:not(:disabled):hover { filter: brightness(1.1); }
 
   /* Multi-Select Bar */
   .select-bar {
