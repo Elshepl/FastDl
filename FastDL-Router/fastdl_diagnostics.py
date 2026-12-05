@@ -3,6 +3,7 @@
 import os
 import http.client
 import re
+import stat
 import threading
 import time
 import urllib.error
@@ -23,6 +24,47 @@ ARCHIVE_SMB_RESULTS = {"readable", "partial", "missing", "denied", "unreachable"
                        "not_configured", "some_unchecked"}
 EXTENSION_CHECKS = {"bridge": {"ok", "background_unavailable", "router_unreachable"}}
 VERSION = re.compile(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2,3}")
+
+
+def _check_smb_permissions(path):
+    if not path or not os.path.isdir(path):
+        return "no_path"
+    uid = os.geteuid() if hasattr(os, "geteuid") else None
+    try:
+        root_info = os.stat(path)
+    except OSError:
+        return "unavailable"
+    if (uid is None or root_info.st_uid == uid) and (stat.S_IMODE(root_info.st_mode) & 0o005) != 0o005:
+        return "restricted"
+    budget = [100]
+
+    def scan_dir(current, depth):
+        try:
+            with os.scandir(current) as entries:
+                for entry in entries:
+                    if budget[0] <= 0:
+                        return "ok"
+                    if entry.name.startswith("."):
+                        continue
+                    budget[0] -= 1
+                    try:
+                        info = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    mode = stat.S_IMODE(info.st_mode)
+                    if stat.S_ISDIR(info.st_mode):
+                        if (uid is None or info.st_uid == uid) and (mode & 0o005) != 0o005:
+                            return "restricted"
+                        if depth < 2 and scan_dir(entry.path, depth + 1) == "restricted":
+                            return "restricted"
+                    elif stat.S_ISREG(info.st_mode):
+                        if (uid is None or info.st_uid == uid) and (mode & 0o004) == 0:
+                            return "restricted"
+        except OSError:
+            return "unavailable"
+        return "ok"
+
+    return scan_dir(path, 0)
 
 
 class Diagnostics:
@@ -108,7 +150,13 @@ class Diagnostics:
             primary = manager._active_mountpoint
             archive = dict(manager.archive_config)
             primary_free = manager._cached_disk.get("free")
-        checks = {"service": "ok", "storage": "missing", "smb_mapping": "no_path", "updates": "pending"}
+        checks = {
+            "service": "ok",
+            "storage": "missing",
+            "smb_mapping": "no_path",
+            "smb_permissions": "no_path",
+            "updates": "pending",
+        }
         mounts = read_mounts()
         details = {}
         if path:
@@ -116,6 +164,7 @@ class Diagnostics:
             checks.update(mount_checks)
             if os.path.isdir(path):
                 checks["smb_mapping"] = "mapped" if smb_paths(path) else "not_exported"
+                checks["smb_permissions"] = _check_smb_permissions(path)
         if storage and path:
             try:
                 disk = os.statvfs(path)

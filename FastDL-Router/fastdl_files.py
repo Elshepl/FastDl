@@ -66,6 +66,44 @@ def _upload_revision(info):
     return f"{_entry_id(info)}:{info.st_mtime_ns}:{info.st_size}"
 
 
+def _chmod_usb(target, mode, *, dir_fd=None):
+    """Ensure USB entries remain SMB-readable without failing on FAT/NTFS mounts."""
+    with contextlib.suppress(OSError, NotImplementedError):
+        if isinstance(target, int):
+            os.fchmod(target, mode)
+        else:
+            os.chmod(target, mode, dir_fd=dir_fd)
+
+
+def _heal_usb_smb_tree(usb, parts, file_name=None, file_info=None):
+    """Repair 0o600/0o700 permissions left by older FastDL uploads or copies on USB."""
+    if usb.root == "/":
+        return
+    uid = os.geteuid() if hasattr(os, "geteuid") else None
+    fd = os.dup(usb.fd)
+    try:
+        for part in parts:
+            try:
+                child = os.open(part, DIRECTORY_FLAGS, dir_fd=fd)
+            except OSError:
+                return
+            os.close(fd)
+            fd = child
+            try:
+                info = os.fstat(fd)
+            except OSError:
+                return
+            mode = stat.S_IMODE(info.st_mode)
+            if (uid is None or info.st_uid == uid) and (mode & 0o005) != 0o005:
+                _chmod_usb(fd, mode | 0o555)
+        if file_name is not None and file_info is not None:
+            mode = stat.S_IMODE(file_info.st_mode)
+            if (uid is None or file_info.st_uid == uid) and (mode & 0o004) == 0:
+                _chmod_usb(file_name, mode | 0o444, dir_fd=fd)
+    finally:
+        os.close(fd)
+
+
 class USB:
     def __init__(self, root, fd, identity, protected):
         self.root = root
@@ -366,6 +404,7 @@ class FileManager:
                                 "completed_at": completed_at or info.st_mtime,
                                 "relative": [folder, parts[-1]] if folder else [parts[-1]]})
                 if smb_paths is not None:
+                    _heal_usb_smb_tree(usb, parts[:-1], parts[-1], info)
                     entries[-1]["smb_sources"] = smb_paths(os.path.join(usb.root, *parts[:-1]))
             known = {tuple(entry["path"]) + (entry["name"],) for entry in entries}
             entries.extend(self._disk_sync_entries(
@@ -400,6 +439,7 @@ class FileManager:
                                                 "mtime_ns": str(info.st_mtime_ns),
                                                 "version": version or f"{archive_uuid}:{info.st_ino}:{info.st_ctime_ns}:{size}"})
                                 if smb_paths is not None:
+                                    _heal_usb_smb_tree(usb, parts[:-1], name, info)
                                     entries[-1]["smb_sources"] = smb_paths(os.path.join(usb.root, *parts[:-1]))
                                 known.add(parts)
                         entries.extend(self._disk_sync_entries(usb, volume, (), (), smb_paths,
@@ -440,11 +480,21 @@ class FileManager:
                            known=(), older_than=None, selected=None):
         excluded = self.sync_excluded()
         entries = []
+        uid = os.geteuid() if hasattr(os, "geteuid") else None
 
         def walk(path, destination, selection=None):
             if len(path) >= 64:
                 return
             with usb.directory(path) as fd, os.scandir(fd) as children:
+                if smb_paths is not None and usb.root != "/":
+                    try:
+                        dir_info = os.fstat(fd)
+                    except OSError:
+                        dir_info = None
+                    if dir_info is not None:
+                        dir_mode = stat.S_IMODE(dir_info.st_mode)
+                        if (uid is None or dir_info.st_uid == uid) and (dir_mode & 0o005) != 0o005:
+                            _chmod_usb(fd, dir_mode | 0o555)
                 for child in children:
                     if selection is not None and child.name not in selection:
                         continue
@@ -468,6 +518,10 @@ class FileManager:
                                      "version": f"{usb.identity[3]}:{info.st_ino}:{info.st_ctime_ns}:{info.st_size}",
                                      "mtime_ns": str(info.st_mtime_ns), "completed_at": info.st_mtime}
                             if smb_paths is not None:
+                                if usb.root != "/":
+                                    file_mode = stat.S_IMODE(info.st_mode)
+                                    if (uid is None or info.st_uid == uid) and (file_mode & 0o004) == 0:
+                                        _chmod_usb(child.name, file_mode | 0o444, dir_fd=fd)
                                 entry["smb_sources"] = smb_paths(os.path.dirname(full))
                             if archive_uuid:
                                 entry["archive_uuid"] = archive_uuid
@@ -492,6 +546,7 @@ class FileManager:
         with self._scoped_volume(scope) as (usb, volume):
             if body.get("volume") != volume:
                 raise FileError("The USB drive changed. Reopen File Manager.", 409)
+            _heal_usb_smb_tree(usb, parts)
             base = self._download_parts(usb, self.snapshot()[1]) if scope == "usb" else ("FastDL-Archive",)
             relative = parts[len(base):] if parts[:len(base)] == base else parts[-1:]
             entries = self._disk_sync_entries(usb, volume, parts, relative, smb_paths, selected=names or None)
@@ -744,10 +799,12 @@ class FileManager:
     def _write_upload(self, usb, fd, parts, name, length, read, replace_id):
         target = usb.entry_path((*parts, name))
         temporary = TEMP_PREFIX + uuid.uuid4().hex
+        usb_target = usb.root != "/"
+        create_mode = 0o644 if usb_target else 0o600
         with self.mutation_guard(usb.root, usb.identity[3], (target,)):
             self._check_directory(usb, fd, parts)
             original = self._upload_target(usb, fd, name, replace_id)
-            out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600, dir_fd=fd)
+            out = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, create_mode, dir_fd=fd)
         try:
             with os.fdopen(out, "wb") as file:
                 while length:
@@ -762,8 +819,12 @@ class FileManager:
                     if (staged.st_uid, staged.st_gid) != (original.st_uid, original.st_gid):
                         os.fchown(file.fileno(), original.st_uid, original.st_gid)
                     mode = stat.S_IMODE(original.st_mode) & 0o777
+                    if usb_target:
+                        mode |= 0o444
                     if stat.S_IMODE(staged.st_mode) != mode:
-                        os.fchmod(file.fileno(), mode)
+                        _chmod_usb(file.fileno(), mode) if usb_target else os.fchmod(file.fileno(), mode)
+                elif usb_target:
+                    _chmod_usb(file.fileno(), 0o644)
                 os.fsync(file.fileno())
             with self.mutation_guard(usb.root, usb.identity[3], (target,)):
                 self._check_directory(usb, fd, parts)
@@ -1042,6 +1103,8 @@ class FileManager:
                 os.mkdir(name, dir_fd=fd)
             except FileExistsError:
                 raise FileError("An item with that name already exists.", 409) from None
+            if usb.root != "/":
+                _chmod_usb(name, 0o755, dir_fd=fd)
         return {"name": name}
 
     def _modify(self, usb, dest_fd, parts, body, action):
@@ -1146,7 +1209,10 @@ class FileManager:
             if not same_folder:
                 self._require_missing(dest_fd, target_name)
         try:
-            self._copy_entry(origin, source_fd, name, dest_fd, temporary, [0], 0, durable=durable)
+            self._copy_entry(
+                origin, source_fd, name, dest_fd, temporary, [0], 0,
+                durable=durable, dest_is_usb=(destination.root != "/"),
+            )
             with self.mutation_guard(guard_storage.root, guard_storage.identity[3], (src_path, dst_path)) as check_target:
                 self._recheck(origin, source_fd, source, expected)
                 self._check_directory(destination, dest_fd, target[:-1])
@@ -1173,7 +1239,7 @@ class FileManager:
             os.fsync(dest_fd)
         return {"name": target_name}
 
-    def _copy_entry(self, usb, src, name, dst, target, count, depth, durable=False):
+    def _copy_entry(self, usb, src, name, dst, target, count, depth, durable=False, dest_is_usb=False):
         if depth > 64 or name.startswith(INTERNAL_PREFIXES):
             raise FileError("Folder contains an unsupported entry or exceeds the nesting limit.")
         count[0] += 1
@@ -1185,12 +1251,17 @@ class FileManager:
                 source = os.open(name, DIRECTORY_FLAGS, dir_fd=src)
                 stack.callback(os.close, source)
                 usb.check_fd(source)
-                os.mkdir(target, mode=0o700, dir_fd=dst)
+                os.mkdir(target, mode=0o755 if dest_is_usb else 0o700, dir_fd=dst)
                 destination = os.open(target, DIRECTORY_FLAGS, dir_fd=dst)
                 stack.callback(os.close, destination)
+                if dest_is_usb:
+                    _chmod_usb(destination, 0o755)
                 with os.scandir(source) as scan:
                     for child in scan:
-                        self._copy_entry(usb, source, child.name, destination, child.name, count, depth + 1, durable=durable)
+                        self._copy_entry(
+                            usb, source, child.name, destination, child.name, count, depth + 1,
+                            durable=durable, dest_is_usb=dest_is_usb,
+                        )
                 if durable:
                     os.fsync(destination)
         else:
@@ -1200,7 +1271,10 @@ class FileManager:
                 if not stat.S_ISREG(actual.st_mode) or not os.path.samestat(actual, info):
                     raise FileError("The file changed while it was being copied.", 409)
                 flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL
-                with os.fdopen(os.open(target, flags, 0o600, dir_fd=dst), "wb") as destination:
+                file_mode = 0o644 if dest_is_usb else 0o600
+                with os.fdopen(os.open(target, flags, file_mode, dir_fd=dst), "wb") as destination:
+                    if dest_is_usb:
+                        _chmod_usb(destination.fileno(), 0o644)
                     delay = 0.008
                     for index, chunk in enumerate(iter(lambda: source.read(64 * 1024), b"")):
                         if index % 16 == 0:

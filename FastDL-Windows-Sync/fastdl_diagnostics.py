@@ -19,12 +19,14 @@ _labels = {
     "bridge": "Extension connection", "pairing": "Router pairing",
     "smb": "SMB download folder", "folder": "Sync folder", "mount": "Active mount",
     "filesystem": "Filesystem", "mount_setup": "Mount configuration",
-    "smb_mapping": "Download folder covered by SMB", "archive_smb": "Windows access to secondary archives",
+    "smb_mapping": "Download folder covered by SMB", "smb_permissions": "SMB file permissions",
+    "archive_smb": "Windows access to secondary archives",
 }
 _descriptions = {
     "ok": "OK", "pending": "No result yet", "ready": "Available and writable",
     "readable": "Readable", "writable": "Writable", "missing": "Missing or not configured",
     "denied": "Permission denied or read-only", "full": "No free space", "unavailable": "Unavailable",
+    "restricted": "Some router files or folders block non-root SMB access",
     "unreachable": "Could not connect or received an invalid response", "timeout": "Did not respond in time",
     "limited": "GitHub temporarily limited requests", "unpaired": "Windows Sync is not paired",
     "certificate": "Router certificate changed; verify the router and pair again",

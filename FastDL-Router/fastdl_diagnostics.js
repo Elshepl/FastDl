@@ -10,12 +10,14 @@ const labels = {
   service: "FastDL service", storage: "Download storage", updates: "Update check",
   bridge: "Extension connection", pairing: "Router pairing", smb: "Primary SMB share", folder: "Sync folder",
   mount: "Active mount", filesystem: "Filesystem", mount_setup: "Mount configuration",
-  smb_mapping: "Download folder covered by SMB", archive_smb: "Windows access to secondary archives",
+  smb_mapping: "Download folder covered by SMB", smb_permissions: "SMB file permissions",
+  archive_smb: "Windows access to secondary archives",
 };
 const descriptions = {
   ok: "OK", pending: "Checking…", ready: "Available and writable",
   readable: "Readable", writable: "Writable", missing: "Missing or not configured",
   denied: "Permission denied or read-only", full: "No free space",
+  restricted: "Some router files or folders block non-root SMB access",
   unavailable: "Unavailable", unreachable: "Could not connect or received an invalid response",
   timeout: "Did not respond in time", limited: "GitHub temporarily limited requests",
   background_unavailable: "The extension background process did not respond",
