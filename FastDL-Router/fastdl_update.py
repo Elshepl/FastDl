@@ -24,6 +24,15 @@ MAX_UNPACKED_BYTES = 128 * 1024 * 1024
 USER_AGENT = "FastDL-Router-Updater"
 
 
+def update_topic(directory=None):
+    path = Path(directory or Path(__file__).resolve().parent) / "fastdl-update-channel.json"
+    try:
+        topic = json.loads(path.read_text(encoding="utf-8"))["topic"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
+    return topic if re.fullmatch(r"fastdl-update-[0-9a-f]{48}", str(topic)) else ""
+
+
 def _request(url, limit, accept=None):
     headers = {"User-Agent": USER_AGENT}
     if accept:
@@ -61,17 +70,19 @@ def check_latest(directory=None):
     if not tag.startswith(RELEASE_PREFIX):
         raise ValueError("The latest GitHub release is not a FastDL release.")
     version = tag[len(RELEASE_PREFIX):]
-    newer = _version_tuple(version) > _version_tuple(current)
+    # GitHub's latest release is authoritative. Comparing for inequality also
+    # supports the one-time version reset from the 1.7.x line to 1.0.1.
+    update_available = version != current
     assets = {item.get("name"): item for item in release.get("assets", [])}
     archive = assets.get(ARCHIVE_NAME)
     checksum = assets.get(CHECKSUM_NAME)
-    if newer and (not archive or not checksum):
+    if update_available and (not archive or not checksum):
         raise ValueError("This release is missing the router update package or checksum.")
     return {
         "ok": True,
         "current_version": current,
         "latest_version": version,
-        "update_available": newer,
+        "update_available": update_available,
         "release_url": release.get("html_url", ""),
         "archive_url": archive.get("browser_download_url", "") if archive else "",
         "checksum_url": checksum.get("browser_download_url", "") if checksum else "",

@@ -6185,6 +6185,10 @@ HTML_PAGE = r'''<!DOCTYPE html>
   #fastdlUpdateBtn[data-state="available"] { background: color-mix(in srgb, var(--yellow) 18%, var(--panel)); }
   #fastdlUpdateBtn[data-state="busy"] { opacity: .7; }
   #downloadsView .aq-rail > #fastdlUpdateBtn { width: 100%; justify-content: center; }
+  html[data-ui="n-aurora"] #downloadsView .aq-rail > #fastdlUpdateBtn {
+    box-sizing: border-box; min-width: 0; max-width: 100%; height: auto; min-height: 40px;
+    padding: 8px; line-height: 1.25; white-space: normal; text-align: center; overflow-wrap: anywhere;
+  }
   #fileManagerBtn {
     height: 34px; padding: 0 8px; white-space: nowrap;
     background: #1d4ed8; border-color: #1d4ed8; color: #fff; font-size: 12px;
@@ -8816,7 +8820,16 @@ fastdlUpdateButton.addEventListener("click", async () => {
   }
 });
 checkFastDLUpdate();
-setInterval(checkFastDLUpdate, 6 * 60 * 60 * 1000);
+const fastdlUpdateTopic = "__FASTDL_UPDATE_TOPIC__";
+if (fastdlUpdateTopic) {
+  const releaseEvents = new EventSource(`https://ntfy.sh/${fastdlUpdateTopic}/sse`);
+  releaseEvents.addEventListener("message", event => {
+    try {
+      const notice = JSON.parse(event.data);
+      if (notice.event === "message") checkFastDLUpdate();
+    } catch (error) {}
+  });
+}
 const fileManagerButton = document.getElementById("fileManagerBtn");
 const syncDestinationButton = document.getElementById("fastdlSyncDestination");
 const syncDestinationStatus = document.getElementById("fastdlSyncDestinationStatus");
@@ -9068,7 +9081,7 @@ function mountAuroraWorkspace(view) {
     move(view.querySelector('.ui-filters'),rail);
     const railFoot=el('div','aq-rail-foot');rail.append(railFoot);
     move(view.querySelector('.fastdl-header-actions'),railFoot);
-    railFoot.append(el('div','aq-build-label','AURORA / GLASS 7'));
+    railFoot.append(el('div','aq-build-label','v__FASTDL_VERSION__'));
     main=el('main','aq-main');center=el('div','aq-center');center.append(main);
     const header=el('header','aq-heading'),title=el('div','');
     title.append(el('div','aq-eyebrow','ROUTER WORKSPACE'),el('h1','','Downloads'),el('p','aq-subtitle','Manage transfers and storage from one place.'));
@@ -9827,7 +9840,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "same-origin")
         self.send_header(
             "Content-Security-Policy",
-            "default-src 'self'; img-src 'self' data: https://flagcdn.com; style-src 'self' 'unsafe-inline'; "
+            "default-src 'self'; connect-src 'self' https://ntfy.sh; img-src 'self' data: https://flagcdn.com; style-src 'self' 'unsafe-inline'; "
             "script-src 'self' 'unsafe-inline'" + (" 'wasm-unsafe-eval'" if wasm else "")
             + ("; worker-src 'self' blob:" if blob_workers else "") + "; frame-ancestors 'none'",
         )
@@ -9891,7 +9904,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path_only = self.path.split("?", 1)[0]
         if path_only == "/" or path_only == "/index.html":
-            raw = HTML_PAGE.encode("utf-8")
+            app_directory = os.path.dirname(SCRIPT_PATH)
+            version = fastdl_update.current_version(app_directory) if fastdl_update else "0.0.0"
+            topic = fastdl_update.update_topic(app_directory) if fastdl_update else ""
+            raw = HTML_PAGE.replace("__FASTDL_VERSION__", version).replace(
+                "__FASTDL_UPDATE_TOPIC__", topic
+            ).encode("utf-8")
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(raw)))

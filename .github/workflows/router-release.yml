@@ -59,6 +59,7 @@ jobs:
             exit 1
           fi
           printf '{"version":"%s"}\n' "$version" > FastDL-Router/fastdl_version.json
+          cp "$GITHUB_WORKSPACE/fastdl-update-channel.json" FastDL-Router/fastdl-update-channel.json
           cd FastDL-Router
           zip -qr "$GITHUB_WORKSPACE/fastdl-router-update.zip" . \
             -x 'fastdl-tls/*' 'fastdl_files.key' 'fastdl_isp.key' \
@@ -67,7 +68,7 @@ jobs:
           cd "$GITHUB_WORKSPACE"
           sha256sum fastdl-router-update.zip > fastdl-router-update.zip.sha256
           mkdir -p release-assets
-          if [[ "${{ needs.detect-changes.outputs.extension }}" == 'true' ]]; then
+          if [[ "$GITHUB_REF_NAME" != 'v1.7.3' ]]; then
             extension_asset="FastDL-ISP-Extension-${version}-Encrypted.zip"
             cp "$GITHUB_WORKSPACE/FastDL-ISP-Extension-Encrypted.zip" "release-assets/$extension_asset"
             sha256sum "release-assets/$extension_asset" > "release-assets/$extension_asset.sha256"
@@ -83,7 +84,6 @@ jobs:
 
   build-windows:
     needs: detect-changes
-    if: needs.detect-changes.outputs.windows == 'true'
     runs-on: windows-latest
     steps:
       - name: Check out source
@@ -96,9 +96,13 @@ jobs:
           if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Tag must look like v1.2.3' }
           $output = Join-Path $env:GITHUB_WORKSPACE 'release-assets'
           New-Item -ItemType Directory -Force -Path $output | Out-Null
-          & '.\FastDL-Windows-Sync\Build FastDL Sync.ps1' -OutputPath $output
+          Set-Content -LiteralPath '.\FastDL-Windows-Sync\fastdl_version.py' -Value "APP_VERSION = '$version'" -Encoding ascii
+          & '.\FastDL-Windows-Sync\Build FastDL Sync.ps1' -OutputPath $output -Version $version
           if ($LASTEXITCODE) { throw 'Building FastDL Sync failed.' }
-          Move-Item -LiteralPath (Join-Path $output 'FastDL Sync.exe') -Destination (Join-Path $output "FastDL-Sync-$version.exe")
+          $exe = Join-Path $output "FastDL-Sync-$version.exe"
+          Move-Item -LiteralPath (Join-Path $output 'FastDL Sync.exe') -Destination $exe
+          $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          [System.IO.File]::WriteAllText("$exe.sha256", "$hash  $([System.IO.Path]::GetFileName($exe))`n", [System.Text.Encoding]::ASCII)
 
       - name: Upload Windows app
         uses: actions/upload-artifact@v4
@@ -137,3 +141,15 @@ jobs:
           name: FastDL ${{ github.ref_name }}
           generate_release_notes: true
           files: release-assets/*
+
+      - name: Notify connected FastDL clients
+        shell: bash
+        run: |
+          set -euo pipefail
+          topic="$(python3 -c 'import json; print(json.load(open("fastdl-update-channel.json", encoding="utf-8"))["topic"])')"
+          if ! curl --fail --silent --show-error --retry 5 --retry-delay 2 \
+            --connect-timeout 10 --max-time 30 \
+            -H 'Title: FastDL update published' \
+            -d "$GITHUB_REF_NAME" "https://ntfy.sh/$topic"; then
+            echo 'Push relay unavailable; FastDL clients will still check for updates when opened.'
+          fi

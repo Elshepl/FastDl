@@ -18,11 +18,14 @@ from PIL import Image
 import pystray
 
 from fastdl_windows_sync import HOME, FOLDER_CONFIG, Router, Sync, SyncStopped, pair_windows, protect
+from fastdl_version import APP_VERSION
+from fastdl_app_update import check_latest_release, download_update, start_replacement, watch_release_events
 
 
 PROFILE = HOME / "windows-client.dpapi"
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 APP_NAME = "FastDL Sync"
+APP_TITLE = f"{APP_NAME} · v{APP_VERSION}"
 ICON = Path(__file__).with_name("fastdl-icon.png")
 WORKER_ERRORS = (OSError, ValueError, http.client.HTTPException, sqlite3.Error)
 
@@ -151,7 +154,12 @@ class TrayApplication:
                        "Connecting to FastDL…" if profile else "Choose Settings to get started.")
         self.status_kind = "idle"
         self.archive_entries = {}
-        self.root.title(APP_NAME)
+        self.update_checking = False
+        self.update_check_pending = False
+        self.update_available = None
+        self.update_label = "Check for updates"
+        self.update_watcher_stop = threading.Event()
+        self.root.title(APP_TITLE)
         self.root.minsize(480, 310)
         self.photo = tk.PhotoImage(file=str(ICON))
         self.root.iconphoto(True, self.photo)
@@ -162,6 +170,7 @@ class TrayApplication:
             pystray.Menu(
                 pystray.MenuItem(lambda _: self.status[:96], None, enabled=False),
                 pystray.Menu.SEPARATOR,
+                pystray.MenuItem(lambda _: self.update_label, self.action("update"), enabled=lambda _: not self.update_checking),
                 pystray.MenuItem("Settings", self.action("settings"), default=True),
                 pystray.MenuItem(lambda _: "Resume SMB on this PC" if self.local_pause else "Pause SMB on this PC",
                                  self.action("pause"), enabled=lambda _: self.profile is not None),
@@ -174,15 +183,93 @@ class TrayApplication:
         if not profile or not launched_at_logon:
             self.open_settings()
         self.refresh_worker()
+        self.check_for_updates()
+        threading.Thread(
+            target=watch_release_events,
+            args=(self.update_watcher_stop, lambda: self.events.put(("update_signal",))),
+            daemon=True,
+        ).start()
 
     def action(self, command):
         return lambda _icon, _item: self.events.put((command,))
+
+    def check_for_updates(self, manual=False):
+        if self.update_checking:
+            self.update_check_pending = True
+            return
+        self.update_checking = True
+        self.update_label = "Checking for updates…"
+        self.tray.update_menu()
+
+        def check():
+            try:
+                result = check_latest_release(APP_VERSION)
+                self.events.put(("update_checked", manual, result, None))
+            except Exception as error:
+                self.events.put(("update_checked", manual, None, str(error)))
+
+        threading.Thread(target=check, daemon=True).start()
+
+    def install_update(self, release):
+        if not getattr(sys, "frozen", False):
+            messagebox.showerror(APP_NAME, "Automatic updates are available in the installed EXE.", parent=self.root)
+            return
+        self.update_label = f"Downloading v{release['version']}…"
+        self.tray.update_menu()
+
+        def install():
+            try:
+                downloaded = download_update(release)
+                self.events.put(("update_downloaded", release, downloaded, None))
+            except Exception as error:
+                self.events.put(("update_downloaded", release, None, str(error)))
+
+        threading.Thread(target=install, daemon=True).start()
+
+    def finish_update_check(self, manual, result, error):
+        self.update_checking = False
+        if error:
+            self.update_label = "Check for updates"
+            if manual:
+                messagebox.showerror(APP_NAME, f"Could not check for updates.\n{error}", parent=self.root)
+        elif result:
+            self.update_available = result
+            self.update_label = f"Update available · v{result['version']}"
+            if manual:
+                if messagebox.askyesno(APP_NAME, f"FastDL Sync v{result['version']} is available. Install it now? The app will restart.", parent=self.root):
+                    self.install_update(result)
+            else:
+                self.tray.notify(f"FastDL Sync v{result['version']} is ready to install.", APP_TITLE)
+        else:
+            self.update_available = None
+            self.update_label = f"FastDL Sync v{APP_VERSION} · up to date"
+            if manual:
+                messagebox.showinfo(APP_NAME, "FastDL Sync is up to date.", parent=self.root)
+        self.tray.update_menu()
+        if self.update_check_pending and not self.exiting:
+            self.update_check_pending = False
+            self.root.after(1500, self.check_for_updates)
+
+    def finish_update_download(self, release, downloaded, error):
+        if error:
+            self.update_label = f"Update available · v{release['version']}"
+            self.tray.update_menu()
+            messagebox.showerror(APP_NAME, f"Update download failed. The current version is unchanged.\n{error}", parent=self.root)
+            return
+        try:
+            start_replacement(downloaded, Path(sys.executable), os.getpid())
+        except Exception as error:
+            self.update_label = f"Update available · v{release['version']}"
+            self.tray.update_menu()
+            messagebox.showerror(APP_NAME, f"Could not start the updater. The current version is unchanged.\n{error}", parent=self.root)
+            return
+        self.begin_exit()
 
     def set_status(self, text, kind="idle"):
         if (text, kind) == (self.status, self.status_kind):
             return
         self.status, self.status_kind = text, kind
-        self.tray.title = (APP_NAME + " · " + text)[:125]
+        self.tray.title = (APP_TITLE + " · " + text)[:125]
         self.tray.update_menu()
         if self.settings_open:
             self.live_status.set(text)
@@ -204,6 +291,18 @@ class TrayApplication:
                         self.set_status(str(error), "error")
                 elif action == "exit":
                     self.begin_exit()
+                elif action == "update":
+                    if self.update_available:
+                        if messagebox.askyesno(APP_NAME, f"Install FastDL Sync v{self.update_available['version']} now? The app will restart.", parent=self.root):
+                            self.install_update(self.update_available)
+                    else:
+                        self.check_for_updates(manual=True)
+                elif action == "update_checked":
+                    self.finish_update_check(*args)
+                elif action == "update_downloaded":
+                    self.finish_update_download(*args)
+                elif action == "update_signal":
+                    self.check_for_updates()
                 elif action in ("paired", "pair_error"):
                     self.finish_pair(action, args[0])
         except queue.Empty:
@@ -259,6 +358,7 @@ class TrayApplication:
         if self.exiting:
             return
         self.exiting = True
+        self.update_watcher_stop.set()
         self.exit_at = time.monotonic() + 8
         self.root.withdraw()
         self.stop_current_worker()
@@ -282,7 +382,7 @@ class TrayApplication:
         pane = ttk.Frame(self.root, padding=18)
         pane.pack(fill="both", expand=True)
         pane.columnconfigure(0, weight=1)
-        ttk.Label(pane, text=APP_NAME, font=("Segoe UI", 16, "bold")).grid(row=0, columnspan=2, sticky="w")
+        ttk.Label(pane, text=APP_TITLE, font=("Segoe UI", 16, "bold")).grid(row=0, columnspan=2, sticky="w")
         self.live_status = tk.StringVar(value=self.status)
         ttk.Label(pane, textvariable=self.live_status, wraplength=440).grid(row=1, columnspan=2, sticky="w", pady=(3, 12))
 
