@@ -1,0 +1,416 @@
+#downloadsView[hidden],
+#fastdlFiles[hidden],
+#fastdlFiles [hidden] {
+  display: none !important;
+}
+
+#fastdlFiles { display: block; }
+#fastdlFiles .topbar { display: flex; }
+
+#fastdlFiles .fm-heading {
+  color: var(--muted);
+  border-inline-start: 1px solid var(--border);
+  padding-inline-start: 10px;
+  font-size: 14px;
+}
+
+#fastdlFiles .fm-sync-panel {
+  margin-bottom: 12px;
+  padding: 12px 14px;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+#fastdlFiles .fm-sync-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+#fastdlFiles .fm-sync-top strong { margin-inline-end: auto; }
+#fastdlFiles .fm-sync-percent { color: var(--dl-text); font-variant-numeric: tabular-nums; }
+#fastdlFiles .fm-sync-location,
+#fastdlFiles .fm-sync-current,
+#fastdlFiles .fm-sync-metrics { color: var(--muted); overflow-wrap: anywhere; }
+#fastdlFiles .fm-sync-location { margin-top: 6px; }
+#fastdlFiles .fm-sync-current,
+#fastdlFiles .fm-sync-metrics { font-size: 12px; font-variant-numeric: tabular-nums; }
+#fastdlFiles .fm-sync-current { margin-top: 4px; }
+#fastdlFiles .fm-sync-panel progress { display: block; width: 100%; height: 10px; margin: 9px 0; accent-color: var(--accent); }
+
+#fastdlFiles .fm-browser {
+  position: relative;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+}
+
+#fastdlFiles .fm-toolbar,
+#fastdlFiles .fm-path,
+#fastdlFiles .fm-controls,
+#fastdlFiles .fm-footer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+#fastdlFiles .fm-toolbar,
+#fastdlFiles .fm-footer {
+  justify-content: space-between;
+  padding: 9px 12px;
+}
+
+#fastdlFiles .fm-toolbar {
+  flex-direction: column;
+  align-items: stretch;
+}
+
+#fastdlFiles .fm-actions {
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
+#fastdlFiles .fm-navigation { gap: 5px; }
+#fastdlFiles .fm-navigation button,
+#fastdlFiles .fm-sort { height: 28px; padding: 0 8px; font-size: 12px; }
+#fastdlFiles .fm-navigation button { min-width: 30px; }
+
+#fastdlFiles .fm-search-toggle { display: grid; place-items: center; width: 30px; }
+#fastdlFiles .fm-search-toggle[aria-expanded="true"] { color: var(--dl-text); border-color: var(--accent); }
+#fastdlFiles .fm-search-toggle > span {
+  display: block; position: relative; width: 10px; height: 10px;
+  margin: -2px 2px 0 0; border: 1.5px solid currentColor; border-radius: 50%;
+}
+#fastdlFiles .fm-search-toggle > span::after {
+  content: ""; position: absolute; width: 5px; height: 1.5px; border-radius: 1px;
+  inset: auto -4px -2px auto; transform: rotate(45deg); background: currentColor;
+}
+#fastdlFiles .fm-search-form {
+  inline-size: 0; opacity: 0; overflow: hidden;
+  transition: inline-size 180ms ease-out, opacity 150ms ease-out;
+}
+#fastdlFiles .fm-search-form:not([inert]) { inline-size: min(11rem, 56vw); opacity: 1; }
+#fastdlFiles .fm-search-form input {
+  width: 100%; height: 28px; padding: 3px 7px; color: var(--text);
+  background: var(--bg); border: 1px solid var(--border); border-radius: 7px; font: inherit; font-size: 12px;
+}
+#fastdlFiles .fm-search-form input:focus { border-color: var(--accent); outline-offset: -2px; }
+#fastdlFiles .fm-search-list { margin: 0; padding: 0; list-style: none; }
+#fastdlFiles .fm-search-status {
+  margin: 0; padding: 8px 12px; background: var(--panel2); color: var(--muted);
+  font-size: 12px; border-block: 1px solid var(--border);
+}
+#fastdlFiles .fm-search-row {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center; gap: 8px; border-bottom: 1px solid var(--border); padding: 7px 10px;
+}
+#fastdlFiles .fm-search-row:focus-within { background: var(--panel2); }
+#fastdlFiles .fm-search-row .fm-name { padding: 2px 0; max-width: 100%; }
+#fastdlFiles .fm-search-path { color: var(--muted); font-size: 12px; overflow-wrap: anywhere; }
+#fastdlFiles .fm-search-actions { display: flex; gap: 4px; align-items: center; }
+#fastdlFiles .fm-search-actions button { padding: 3px 6px; font-size: 12px; white-space: nowrap; }
+@media (max-width: 410px) {
+  #fastdlFiles .fm-search-row { grid-template-columns: minmax(0, 1fr) auto; }
+  #fastdlFiles .fm-search-row .fm-size { display: none; }
+}
+@media (pointer: coarse) {
+  #fastdlFiles .fm-search-toggle { width: 44px; }
+  #fastdlFiles .fm-search-form input { height: 44px; font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #fastdlFiles .fm-search-form { transition: none; }
+}
+
+#fastdlFiles .fm-path {
+  gap: 4px;
+  color: var(--muted);
+  min-width: 0;
+}
+
+#fastdlFiles .fm-path button,
+#fastdlFiles .fm-path strong {
+  padding: 5px 7px;
+  overflow-wrap: anywhere;
+  min-width: 0;
+}
+
+#fastdlFiles .fm-path button {
+  color: var(--dl-text);
+  background: transparent;
+  border-color: transparent;
+}
+
+#fastdlFiles .fm-path strong { color: var(--text); }
+#fastdlFiles .fm-path button:hover { background: var(--panel2); }
+
+#fastdlFiles .fm-summary {
+  display: inline-flex;
+  gap: 6px;
+  align-items: center;
+  padding: 5px 8px;
+  border: 1px solid var(--border);
+  border-radius: 7px;
+  background: var(--panel2);
+  font-size: 12px;
+  color: var(--muted);
+}
+
+#fastdlFiles .fm-summary strong,
+#fastdlFiles .fm-clipboard { color: var(--dl-text); }
+#fastdlFiles .fm-count { padding-inline-start: 6px; border-inline-start: 1px solid var(--border); }
+
+#fastdlFiles .fm-columns,
+#fastdlFiles .fm-row {
+  --fm-check-width: 32px;
+  display: grid;
+  grid-template-columns: var(--fm-check-width) minmax(0, 1fr) 80px 36px;
+  gap: 6px;
+  align-items: center;
+  padding-inline: 6px 10px;
+}
+
+#fastdlFiles .fm-columns {
+  background: var(--panel2);
+  color: var(--muted);
+  padding-block: 7px;
+  font-size: 12px;
+}
+
+#fastdlFiles .fm-name-column {
+  grid-column: span 2;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+#fastdlFiles .fm-name-column label {
+  display: grid;
+  grid-template-columns: var(--fm-check-width) auto;
+  align-items: center;
+  font-size: 11px;
+  cursor: pointer;
+}
+#fastdlFiles .fm-name-column input { justify-self: center; }
+#fastdlFiles .fm-columns > :nth-child(2),
+#fastdlFiles .fm-size { text-align: end; }
+#fastdlFiles .fm-list { margin: 0; padding: 0; list-style: none; }
+#fastdlFiles .fm-row { min-height: 42px; }
+#fastdlFiles .fm-row + .fm-row { border-top: 1px solid var(--border); }
+#fastdlFiles .fm-row:hover { background: var(--panel2); }
+#fastdlFiles .fm-row.fm-selected { background: color-mix(in srgb, var(--accent) 14%, var(--panel)); }
+#fastdlFiles .fm-row.fm-cut .fm-name { opacity: .6; }
+
+#fastdlFiles .fm-row label {
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+
+#fastdlFiles .fm-row label { min-height: 40px; }
+
+#fastdlFiles .fm-row input,
+#fastdlFiles .fm-select-all {
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+  cursor: inherit;
+}
+
+#fastdlFiles .fm-name,
+#fastdlFiles .fm-more {
+  background: transparent;
+  border-color: transparent;
+}
+
+#fastdlFiles .fm-name {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  text-align: start;
+  padding: 6px 8px;
+  overflow-wrap: anywhere;
+}
+
+#fastdlFiles .fm-name .fastdl-folder-icon { color: var(--yellow); }
+#fastdlFiles .fm-icon { display: inline-block; flex: none; }
+#fastdlFiles .fm-file,
+#fastdlFiles .fm-drive {
+  width: 11px;
+  height: 14px;
+  border: 1px solid currentColor;
+  border-radius: 2px;
+  color: var(--muted);
+}
+
+#fastdlFiles .fm-drive {
+  width: 14px;
+  height: 10px;
+  border-bottom: 3px double currentColor;
+  color: var(--dl-text);
+}
+
+#fastdlFiles .fm-size { color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#fastdlFiles .fm-more { padding: 3px; color: var(--muted); font-size: 17px; }
+#fastdlFiles .fm-more:hover { border-color: var(--border); }
+#fastdlFiles .fm-more-panel { padding: 8px 12px; }
+#fastdlFiles .fm-footer { color: var(--muted); font-size: 12px; border-top: 1px solid var(--border); overflow-wrap: anywhere; }
+
+#fastdlFiles :is(.fm-menu, .fm-upload-picker) {
+  position: absolute;
+  z-index: 4;
+  width: min(200px, 100%);
+  padding: 4px;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: var(--solid, var(--panel));
+  box-shadow: 0 8px 24px var(--shadow);
+}
+
+#fastdlFiles .fm-upload-picker {
+  position: fixed;
+  width: min(170px, calc(100vw - 16px));
+  color: var(--text);
+}
+
+@supports (position-area: bottom span-left) {
+  #fastdlFiles .fm-upload-picker {
+    inset: auto;
+    margin: 4px 0;
+    position-area: bottom span-left;
+    position-try-fallbacks: flip-inline, flip-block, flip-block flip-inline;
+  }
+}
+
+#fastdlFiles :is(.fm-menu, .fm-upload-picker) button {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  text-align: start;
+  border-color: transparent;
+  background: transparent;
+}
+
+#fastdlFiles :is(.fm-menu, .fm-upload-picker) button:hover:enabled { background: var(--panel2); }
+#fastdlFiles .fm-menu [data-action=delete] { color: var(--red); }
+#fastdlFiles kbd { margin-inline-start: auto; color: var(--muted); font: inherit; font-size: 12px; }
+
+#fastdlFiles .fm-dialog {
+  margin: auto;
+  width: min(390px, calc(100% - 28px));
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 16px;
+}
+
+#fastdlFiles .fm-dialog::backdrop { background: var(--shadow); }
+#fastdlFiles .fm-dialog h2 { font-size: 17px; }
+#fastdlFiles .fm-dialog p { margin-block: 6px 10px; overflow-wrap: anywhere; color: var(--muted); }
+#fastdlFiles .fm-dialog label { display: grid; gap: 5px; margin-bottom: 12px; }
+#fastdlFiles .fm-dialog input { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 7px; font: inherit; }
+#fastdlFiles .fm-dialog .fm-controls { justify-content: end; }
+
+@media (pointer: coarse) {
+  #fastdlFiles button,
+  #fastdlFiles .fm-row label,
+  #fastdlFiles .fm-columns label { min-height: 44px; }
+  #fastdlFiles .fm-row,
+  #fastdlFiles .fm-columns {
+    --fm-check-width: 44px;
+    grid-template-columns: var(--fm-check-width) minmax(0, 1fr) 64px 44px;
+  }
+  #fastdlFiles .fm-sort { min-height: 44px; }
+}
+
+/* File Manager's touch layout shares the Aurora phone navigation. */
+#fastdlFiles .fm-phone-actions[hidden] { display: none; }
+html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView .aq-center > #fastdlFiles {
+  padding: 8px var(--phone-gutter) 0;
+  gap: 10px;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView #fastdlFiles .topbar {
+  padding: 8px 0;
+  border: 0;
+  background: transparent;
+  box-shadow: none;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView #fastdlFiles .topbar .brand {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView #fastdlFiles .topbar .brand .fastdl-brand-name {
+  display: inline-flex;
+  order: -1;
+  font-size: 0;
+  gap: 0;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView #fastdlFiles .topbar > button { display: none; }
+html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView #fastdlFiles .fm-heading { font-size: 24px; }
+html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView #fastdlFiles .fm-toolbar {
+  display: grid; grid-template-columns: minmax(0, 1fr); justify-content: stretch;
+  min-width: 0; gap: 8px; padding: 10px;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-path { flex-wrap: wrap; gap: 2px 6px; min-width: 0; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-path button { min-height: 36px; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-path strong { min-width: 0; overflow-wrap: anywhere; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-summary { width: fit-content; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-navigation { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-navigation .fm-sort { flex: 1 1 106px; min-width: 0; font-size: 16px; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-search-form { min-width: 0; flex-basis: 100%; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-search-form[inert] { display: none; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-search-form input { width: 100%; min-height: 44px; font-size: 16px; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-phone-actions {
+  min-width: 0;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 0 8px;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-phone-actions summary {
+  min-height: 44px;
+  padding-block: 12px;
+  cursor: pointer;
+  font-weight: 600;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-phone-actions .fm-controls { margin-block: 5px 8px; }
+html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView #fastdlFiles .fm-toolbar button,
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles :is(.fm-row label, .fm-more, .fm-sort) { min-height: 44px; }
+html[data-ui="n-aurora"][data-fastdl-phone] #downloadsView #fastdlFiles .fm-toolbar button { white-space: normal; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-columns {
+  grid-template-columns: minmax(0, 1fr);
+  padding-block: 3px;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-columns > span,
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-name-column > span { display: none; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-name-column { grid-column: 1; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-name-column label { min-height: 44px; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-row {
+  grid-template-columns: 38px minmax(0, 1fr) 44px;
+  column-gap: 4px;
+  row-gap: 0;
+  padding: 6px;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-row > :first-child { grid-column: 1; grid-row: 1 / span 2; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-row .fm-name {
+  grid-column: 2;
+  min-height: 30px;
+  min-width: 0;
+  padding: 3px 4px;
+  font-size: 14px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-row .fm-size {
+  grid-column: 2;
+  grid-row: 2;
+  margin-inline-start: 23px;
+  text-align: start;
+}
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-row .fm-more { grid-column: 3; grid-row: 1 / span 2; }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-dialog { max-width: calc(100vw - 24px); }
+html[data-ui="n-aurora"][data-fastdl-phone] #fastdlFiles .fm-dialog input { font-size: 16px; }

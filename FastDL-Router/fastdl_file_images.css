@@ -1,0 +1,29 @@
+.fastdl-image-dialog {
+  color: #eef4ff; background: #111827; border: 1px solid #536078; border-radius: 14px;
+  width: min(1120px, calc(100vw - 24px)); height: min(810px, 88dvh);
+  max-height: 88dvh; padding: 0; inset: 0; margin: auto; overflow: hidden; box-sizing: border-box;
+}
+.fastdl-image-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.fastdl-image-dialog::backdrop { background: #070a12da; }
+.fastdl-image-dialog :is(header, footer) {
+  display: flex; align-items: center; gap: .55rem; padding: .6rem .75rem; min-width: 0;
+}
+.fastdl-image-dialog .image-name { flex: 1; overflow-wrap: anywhere; min-width: 0; }
+.fastdl-image-dialog :is(.image-count, .image-status) { color: #bbcbe7; font-size: .85rem; }
+.fastdl-image-dialog .image-count { white-space: nowrap; }
+.fastdl-image-dialog .image-status { flex: 1; text-align: center; }
+.fastdl-image-dialog button {
+  color: inherit; background: #252e40; border: 1px solid #4d5b73;
+  border-radius: 8px; padding: .38rem .55rem; font: inherit; font-size: .9rem;
+}
+.fastdl-image-dialog button:not(:disabled) { cursor: pointer; }
+.fastdl-image-dialog :is(.image-navigation, .image-zoom) { display: flex; gap: .3rem; }
+.fastdl-image-dialog .image-viewport {
+  position: relative; overflow: hidden; min-width: 0; min-height: 0;
+  background: #080d16; outline-offset: -2px; touch-action: none; user-select: none;
+}
+.fastdl-image-dialog .image-viewport.zoomed { cursor: grab; }
+.fastdl-image-dialog .image-viewport.zoomed:active { cursor: grabbing; }
+.fastdl-image-dialog .image-frame {
+  position: absolute; top: 50%; left: 50%; margin: 0; max-width: none; max-height: none; pointer-events: none;
+}

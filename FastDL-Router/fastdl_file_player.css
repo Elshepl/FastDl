@@ -1,0 +1,225 @@
+.fastdl-player-dialog {
+  --player-accent: var(--accent, #8b7eff);
+  color: #f6f7ff;
+  background: #07090f;
+  border: 1px solid color-mix(in srgb, var(--player-accent) 32%, #434556);
+  border-radius: 18px;
+  width: min(1050px, calc(100vw - 24px));
+  max-height: 96dvh;
+  padding: 0;
+  inset: 0;
+  margin: auto;
+  overflow: hidden;
+  box-sizing: border-box;
+  color-scheme: dark;
+}
+.fastdl-player-dialog::backdrop { background: #04060ddc; }
+.fastdl-player-dialog .player-shell { position: relative; isolation: isolate; background: #07090f; }
+.fastdl-player-dialog .player-flip { position: relative; }
+.fastdl-player-dialog .player-stage {
+  display: grid;
+  place-items: center;
+  height: min(68dvh, 68vw);
+  min-height: min(280px, 72dvh);
+  background: #030407;
+  outline-offset: -2px;
+  touch-action: none;
+  container-type: size;
+}
+.player-picture { position: relative; width: 100%; height: 100%; }
+.player-picture > :is(video, canvas:not(.player-ass)) {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  filter: brightness(var(--video-brightness, 1));
+}
+.player-picture > [hidden] { display: none !important; }
+.player-picture[data-fit="fill"] { width: min(100cqw, calc(100cqh * var(--picture-ratio, 1.7778))); height: auto; }
+.player-picture[data-fit="fill"] > :is(video, canvas:not(.player-ass)) { object-fit: fill; }
+.player-picture[data-fit="cover"] { overflow: hidden; }
+.player-picture[data-fit="cover"] > :is(video, canvas:not(.player-ass)) { object-fit: cover; }
+.player-ass {
+  position: absolute; top: var(--caption-box-y, 0px); left: var(--caption-box-x, 0px);
+  width: calc(100% - 2 * var(--caption-box-x, 0px));
+  height: calc(100% - 2 * var(--caption-box-y, 0px));
+  pointer-events: none;
+}
+.player-captions {
+  position: absolute;
+  bottom: max(calc(var(--caption-box-y, 0px) + 2.8%), min(15%, 72px));
+  inset-inline: max(5%, var(--caption-box-x, 0px));
+  text-align: center;
+  white-space: pre-line;
+  text-shadow: 0 2px 3px #000, 0 0 6px #000, 1px 1px #000, -1px -1px #000;
+  pointer-events: none;
+}
+.controls-hidden .player-captions { bottom: calc(var(--caption-box-y, 0px) + 4%); }
+.settings-open :is(.player-captions, .player-ass) { visibility: hidden; }
+.fastdl-player-dialog header, .player-controls {
+  position: absolute;
+  inset-inline: 0;
+  z-index: 2;
+  padding: .65rem .85rem;
+  transition: opacity .17s ease-out;
+}
+.fastdl-player-dialog header {
+  top: 0;
+  display: flex;
+  align-items: center;
+  gap: .55rem;
+  background: linear-gradient(180deg, #020307cb, transparent);
+  pointer-events: none;
+}
+.fastdl-player-dialog .player-name {
+  flex: 1;
+  font-size: .99rem;
+  font-weight: 650;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.fastdl-player-dialog header button { pointer-events: auto; }
+.player-controls { bottom: 0; background: linear-gradient(0deg, #020307f0, #02030794 70%, transparent); }
+.controls-hidden :is(header, .player-controls) { opacity: 0; pointer-events: none; }
+.controls-hidden header button { pointer-events: none; }
+.player-buttons, .player-volume-controls { display: flex; align-items: center; gap: .28rem; }
+.fastdl-player-dialog :is(button, summary) {
+  display: inline-grid;
+  place-items: center;
+  width: 39px;
+  height: 39px;
+  padding: 0;
+  flex: none;
+  color: #fafaff;
+  background: #ffffff10;
+  border: 1px solid #ffffff0f;
+  border-radius: 10px;
+}
+.fastdl-player-dialog :is(button:not(:disabled), summary) { cursor: pointer; }
+.fastdl-player-dialog :is(button, summary):hover { background: #ffffff2a; }
+.fastdl-player-dialog :is(button, summary):focus-visible { outline: 2px solid var(--player-accent); outline-offset: 2px; }
+.fastdl-player-dialog button:disabled { opacity: .46; }
+.fastdl-player-dialog :is(button, summary) svg { width: 21px; height: 21px; }
+.fastdl-player-dialog .player-toggle { background: color-mix(in srgb, var(--player-accent) 48%, #19182b); }
+.player-time { margin-inline: .35rem auto; font-size: .82rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.player-volume { width: 64px; accent-color: var(--player-accent); }
+.player-seek {
+  display: block;
+  appearance: none;
+  width: 100%;
+  margin: 0 0 .35rem;
+  height: 17px;
+  cursor: pointer;
+  background: linear-gradient(to right, var(--player-accent) 0 var(--played, 0%), #ffffff55 var(--played, 0%) 100%) center / 100% 4px no-repeat;
+}
+.player-seek::-webkit-slider-thumb {
+  appearance: none; width: 13px; height: 13px; border-radius: 50%; background: #fff;
+}
+.player-seek::-moz-range-thumb { width: 13px; height: 13px; border-radius: 50%; border: 0; background: #fff; }
+.player-settings summary::-webkit-details-marker { display: none; }
+.fastdl-player-dialog :is(.player-pane, .player-rotate, .player-subfile)[hidden] { display: none !important; }
+.player-options {
+  position: absolute;
+  bottom: 65px;
+  inset-inline-end: .85rem;
+  width: min(380px, calc(100% - 1.7rem));
+  max-height: min(440px, calc(var(--player-stage-height, 68dvh) - 76px));
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid color-mix(in srgb, var(--player-accent) 38%, #4b5061);
+  border-radius: 15px;
+  box-sizing: border-box;
+  padding: .55rem;
+  color: #eef0ff;
+  background: linear-gradient(160deg, color-mix(in srgb, var(--player-accent) 14%, transparent), transparent 60%), #141724;
+  box-shadow: 0 .6rem 1.8rem #0008;
+}
+.player-settings-tabs {
+  position: sticky; top: -.35rem; z-index: 1;
+  display: flex; align-items: center; gap: 5px; padding: 3px; border-radius: 10px;
+  background: #080b14; margin-bottom: .6rem;
+}
+.fastdl-player-dialog .player-settings-tabs > button:not(.player-settings-close) {
+  flex: 1; width: auto; height: 34px; min-width: 0; font: inherit; font-size: .83rem;
+  background: transparent; border-color: transparent; border-radius: 7px;
+}
+.fastdl-player-dialog .player-settings-tabs > button[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--player-accent) 30%, #1b2036);
+  border-color: color-mix(in srgb, var(--player-accent) 40%, #4b5061);
+}
+.fastdl-player-dialog :is(.player-settings-close, .player-sub-add) { width: 32px; height: 32px; }
+.player-pane { display: grid; gap: .5rem; }
+.player-pane label {
+  display: flex; justify-content: space-between; align-items: center; gap: .45rem;
+  min-width: 0; margin: 0; color: #e7eafa; font-size: .84rem;
+}
+.player-pane-playback label { padding: .45rem .55rem; background: #ffffff07; border-radius: 9px; }
+.player-pane :is(select, input) { max-width: min(61%, 13rem); font: inherit; color: #f3f5ff; }
+.player-pane :is(select, input[type=number]) {
+  min-width: 0; background: #20263a; border: 1px solid #4b536b; border-radius: 7px; padding: .36rem;
+}
+.player-pane input[type=number] { width: 3.65rem; }
+.player-pane input[type=color] { width: 2rem; height: 1.65rem; padding: 2px; border: 0; border-radius: 5px; background: #353a4b; cursor: pointer; }
+.player-track-heading { display: flex; align-items: center; justify-content: space-between; font-size: .86rem; padding-inline: .2rem; }
+.player-subs { display: grid; gap: 3px; max-height: min(145px, 24dvh); overflow: auto; overscroll-behavior: contain; }
+.fastdl-player-dialog .player-track {
+  display: flex; align-items: center; justify-content: space-between; gap: .45rem; width: 100%; min-width: 0;
+  height: auto; min-height: 33px; border-radius: 7px; padding: .24rem .45rem; color: #eef0ff;
+  font: inherit; font-size: .8rem; text-align: start; box-sizing: border-box;
+}
+.player-track span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.player-track small { color: #d3d8f6; background: #101525; border-radius: 4px; padding: .13rem .28rem; flex: none; }
+.fastdl-player-dialog .player-track[aria-pressed="true"] {
+  background: color-mix(in srgb, var(--player-accent) 28%, #242940); border-color: var(--player-accent);
+}
+.player-caption-appearance {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .36rem .65rem;
+  border-top: 1px solid #ffffff25; padding: .55rem .18rem 0;
+}
+.player-caption-appearance label { font-size: .78rem; }
+.player-caption-preview {
+  text-align: center; line-height: 1.16; min-height: 1.3em; padding: .32rem; margin-top: .12rem;
+  border-radius: 8px; background: #080b14; overflow-wrap: anywhere;
+}
+.player-status:not(:empty), .player-gesture:not([hidden]) {
+  position: absolute;
+  z-index: 1;
+  color: #f6f7ff;
+  background: #080b14d9;
+  border: 1px solid #ffffff25;
+  border-radius: 11px;
+  padding: .55rem .72rem;
+  pointer-events: none;
+}
+.player-status:empty { display: none; }
+.player-status:not(:empty) { top: 30%; left: 50%; width: max-content; max-width: 82%; transform: translateX(-50%); text-align: center; }
+.player-gesture:not([hidden]) { top: 44%; font-size: .9rem; font-variant-numeric: tabular-nums; }
+.player-gesture[data-side="left"] { left: 8%; }
+.player-gesture[data-side="right"] { right: 8%; }
+.player-shell:fullscreen, .fastdl-player-dialog.player-expanded {
+  width: 100%; max-width: none; height: 100%; max-height: none; border: 0; border-radius: 0; background: #030407;
+}
+:is(.player-shell:fullscreen, .player-expanded) .player-stage { height: 100dvh; }
+@media (orientation: portrait) {
+  .fastdl-player-dialog.player-rotated .player-shell { width: 100%; height: 100%; overflow: hidden; }
+  .fastdl-player-dialog.player-rotated .player-flip {
+    position: absolute; top: 50%; left: 50%; width: 100dvh; height: 100dvw;
+    transform: translate(-50%, -50%) rotate(90deg);
+  }
+  .fastdl-player-dialog.player-rotated .player-stage { height: 100dvw; min-height: 0; }
+  .fastdl-player-dialog.player-rotated .player-options { max-height: calc(100dvw - 78px); }
+}
+@media (max-width: 600px) {
+  .fastdl-player-dialog { border-radius: 13px; }
+  .fastdl-player-dialog .player-stage { height: min(74dvh, max(386px, 104vw)); }
+  :is(.player-shell:fullscreen, .player-expanded) .player-stage { height: 100dvh; }
+  .fastdl-player-dialog :is(button, summary) { width: 34px; height: 37px; border-radius: 8px; }
+  .fastdl-player-dialog :is(button, summary) svg { width: 19px; height: 19px; }
+  .player-volume { display: none; }
+  .player-buttons { gap: .22rem; }
+  .player-time { font-size: .76rem; margin-inline-start: .22rem; }
+}
+@media (max-width: 370px) {
+  .fastdl-player-dialog :is(.player-back, .player-forward) { display: none; }
+}

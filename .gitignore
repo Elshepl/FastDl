@@ -1,0 +1,30 @@
+# Local backups and previews are not part of the distributable source.
+/old/
+/.codex-attachments/
+/.fastdl-local-preview/
+/.fastdl-windows-build/
+/fastdl-*-preview.html
+/fastdl-isp-settings-backup.json
+
+# Router secrets and local device configuration.
+/FastDL-Router/fastdl_files.key
+/FastDL-Router/fastdl_isp.key
+/FastDL-Router/fastdl-tls/
+/FastDL-Router/FastDL-Router.rar
+/FastDL-Windows-Sync/router.json
+/FastDL-ISP-Extension-v*/
+
+# Packaged releases are generated from source and uploaded as release assets.
+/*.zip
+/*.rar
+/FastDL-Router/*.zip
+/FastDL-Router/*.rar
+/FastDL-Windows-Sync/*.zip
+/FastDL-Windows-Sync/*.exe
+
+# Generated/build output.
+/FastDL-Router/addon-src/node_modules/
+/FastDL-Windows-Sync/build/
+/FastDL-Windows-Sync/dist/
+__pycache__/
+*.py[cod]

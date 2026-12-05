@@ -1,0 +1,178 @@
+.fastdl-editor-dialog {
+  --editor-bg: #151d29;
+  --editor-control: #253044;
+  --editor-border: #41516a;
+  --editor-muted: #a7b9d1;
+  --editor-font-size: 14px;
+  color: var(--text, #eaf0ff);
+  background: var(--editor-bg);
+  border: 1px solid var(--editor-border);
+  border-radius: 17px;
+  width: min(1120px, calc(100vw - 32px));
+  height: min(820px, 91dvh);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  overflow: hidden;
+  color-scheme: dark;
+  box-shadow: 0 24px 80px #070d18b3;
+}
+.fastdl-editor-dialog[open] { display: grid; grid-template-rows: auto auto minmax(0, 1fr) auto; }
+.fastdl-editor-dialog::backdrop { background: #070a12b8; }
+.fastdl-editor-dialog [hidden] { display: none !important; }
+.fastdl-editor-dialog > :is(header, footer), .fastdl-editor-dialog .editor-toolbar {
+  display: flex;
+  align-items: center;
+  min-width: 0;
+  gap: 8px;
+  padding: 8px 12px;
+}
+.fastdl-editor-dialog > header { border-bottom: 1px solid var(--editor-border); }
+.fastdl-editor-dialog .editor-name {
+  flex: 1 1 0;
+  width: 0;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+.fastdl-editor-dialog .editor-name[readonly] {
+  background: transparent;
+  border-color: transparent;
+  font-weight: 650;
+}
+.fastdl-editor-dialog :is(input, select, button, .editor-options > summary) {
+  font: inherit;
+  color: inherit;
+  background: var(--editor-control);
+  border: 1px solid var(--editor-border);
+  border-radius: 8px;
+  padding: 6px 10px;
+  min-height: 34px;
+}
+.fastdl-editor-dialog :is(button:enabled, .editor-options > summary) { cursor: pointer; }
+.fastdl-editor-dialog :is(button, input, select, summary):focus-visible {
+  outline: 2px solid #83ddea;
+  outline-offset: 2px;
+}
+.fastdl-editor-dialog button:disabled { opacity: .48; }
+.fastdl-editor-dialog .editor-close {
+  display: grid;
+  place-items: center;
+  flex: 0 0 38px;
+  padding: 0;
+}
+.fastdl-editor-dialog .editor-close svg {
+  width: 19px;
+  height: 19px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+.fastdl-editor-dialog .editor-dirty {
+  flex: 0 0 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #f0c67b;
+}
+.fastdl-editor-dialog .editor-save { background: #9cdeeb; border-color: transparent; color: #142835; font-weight: 700; }
+.fastdl-editor-dialog .editor-options { position: relative; flex: none; }
+.fastdl-editor-dialog .editor-options > summary {
+  display: grid;
+  place-items: center;
+  min-width: 38px;
+  padding: 0;
+  list-style: none;
+  font-size: 20px;
+  line-height: 1;
+}
+.fastdl-editor-dialog .editor-options > summary::-webkit-details-marker { display: none; }
+.fastdl-editor-dialog .editor-options-panel {
+  position: absolute;
+  z-index: 4;
+  inset: calc(100% + 6px) 0 auto auto;
+  display: grid;
+  gap: 8px;
+  width: min(300px, calc(100vw - 24px));
+  max-height: 68dvh;
+  overflow: auto;
+  padding: 12px;
+  background: var(--editor-bg);
+  border: 1px solid var(--editor-border);
+  border-radius: 12px;
+  box-shadow: 0 10px 24px #070d18a8;
+}
+.fastdl-editor-dialog .editor-options-panel label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+.fastdl-editor-dialog .editor-options-panel input[type="checkbox"] {
+  min-height: auto;
+  inline-size: 18px;
+  block-size: 18px;
+  accent-color: #9cdeeb;
+}
+.fastdl-editor-dialog .editor-toolbar { padding-block: 6px; background: #202b3d; }
+.fastdl-editor-dialog .editor-toolbar button { font-size: 13px; }
+.fastdl-editor-dialog .editor-surface { min-height: 0; min-width: 0; overflow: hidden; border-block: 1px solid var(--editor-border); }
+.fastdl-editor-dialog .cm-editor { height: 100%; font-size: var(--editor-font-size); }
+.fastdl-editor-dialog .cm-content { font-family: ui-monospace, Consolas, monospace; }
+.fastdl-editor-dialog .cm-panel { overflow-wrap: anywhere; }
+.fastdl-editor-dialog .cm-panels :is(input, button) { max-width: 100%; }
+.fastdl-editor-dialog > footer { justify-content: space-between; font-size: 12px; color: var(--editor-muted); }
+.fastdl-editor-dialog .editor-status { overflow-wrap: anywhere; }
+.fastdl-editor-dialog .editor-cursor { margin-inline-start: auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.fastdl-editor-dialog .editor-exit {
+  color: inherit;
+  background: var(--editor-bg);
+  border: 1px solid var(--editor-border);
+  border-radius: 14px;
+  padding: 18px;
+  width: min(420px, calc(100vw - 28px));
+}
+.fastdl-editor-dialog .editor-exit::backdrop { background: #070a12a0; }
+.fastdl-editor-dialog .editor-exit p { color: var(--editor-muted); margin: 8px 0 14px; }
+.fastdl-editor-dialog .editor-exit-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.fastdl-editor-dialog .editor-exit-actions button { flex: 1 1 auto; }
+.fastdl-editor-dialog .editor-save-exit { background: #9cdeeb; color: #142835; font-weight: 700; }
+.fastdl-editor-dialog .editor-discard { color: #ffc0ca; }
+
+html[data-fastdl-phone] .fastdl-editor-dialog {
+  position: fixed;
+  inset: var(--editor-viewport-top, 0) 0 auto;
+  width: 100%;
+  height: var(--editor-viewport-height, 100dvh);
+  margin: 0;
+  border: 0;
+  border-radius: 0;
+}
+html[data-fastdl-phone] .fastdl-editor-dialog > :is(header, footer),
+html[data-fastdl-phone] .fastdl-editor-dialog .editor-toolbar {
+  padding-inline-start: max(8px, env(safe-area-inset-left));
+  padding-inline-end: max(8px, env(safe-area-inset-right));
+}
+html[data-fastdl-phone] .fastdl-editor-dialog > header {
+  padding-top: max(6px, env(safe-area-inset-top));
+  padding-bottom: 6px;
+  gap: 5px;
+}
+html[data-fastdl-phone] .fastdl-editor-dialog > footer { padding-bottom: max(5px, env(safe-area-inset-bottom)); }
+html[data-fastdl-phone] .fastdl-editor-dialog :is(button, select, .editor-options > summary) { min-height: 44px; }
+html[data-fastdl-phone] .fastdl-editor-dialog :is(.editor-close, .editor-options > summary) { min-width: 44px; }
+html[data-fastdl-phone] .fastdl-editor-dialog :is(input, select) { font-size: 16px; }
+html[data-fastdl-phone] .fastdl-editor-dialog .editor-toolbar {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 5px;
+}
+html[data-fastdl-phone] .fastdl-editor-dialog .editor-toolbar button { padding-inline: 3px; white-space: normal; }
+html[data-fastdl-phone] .fastdl-editor-dialog .cm-panel {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  max-height: 33dvh;
+  overflow: auto;
+}
+html[data-fastdl-phone] .fastdl-editor-dialog .cm-panel input[type="text"] { min-width: 0; flex: 1 1 115px; }
