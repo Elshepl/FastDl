@@ -20,6 +20,7 @@ import pystray
 from fastdl_windows_sync import HOME, FOLDER_CONFIG, Router, Sync, SyncStopped, pair_windows, protect
 from fastdl_version import APP_VERSION
 from fastdl_app_update import check_latest_release, download_update, start_replacement, watch_release_events
+from fastdl_diagnostics import watch_diagnostics
 
 
 PROFILE = HOME / "windows-client.dpapi"
@@ -159,6 +160,9 @@ class TrayApplication:
         self.update_available = None
         self.update_label = "Check for updates"
         self.update_watcher_stop = threading.Event()
+        self.diagnostics_requests = queue.Queue(maxsize=1)
+        self.diagnostics_window = None
+        self.diagnostics_running = False
         self.root.title(APP_TITLE)
         self.root.minsize(480, 310)
         self.photo = tk.PhotoImage(file=str(ICON))
@@ -187,6 +191,12 @@ class TrayApplication:
         threading.Thread(
             target=watch_release_events,
             args=(self.update_watcher_stop, lambda: self.events.put(("update_signal",))),
+            daemon=True,
+        ).start()
+        threading.Thread(
+            target=watch_diagnostics,
+            args=(self.update_watcher_stop, self.diagnostics_requests, self.events,
+                  lambda: self.profile, APP_VERSION),
             daemon=True,
         ).start()
 
@@ -304,6 +314,8 @@ class TrayApplication:
                     self.finish_update_download(*args)
                 elif action == "update_signal":
                     self.check_for_updates()
+                elif action == "diagnostics_ready":
+                    self.finish_diagnostics(args[0])
                 elif action in ("paired", "pair_error"):
                     self.finish_pair(action, args[0])
         except queue.Empty:
@@ -413,8 +425,51 @@ class TrayApplication:
         self.share_frame.columnconfigure(0, weight=1)
         self.share_frame.grid_remove()
         ttk.Button(pane, text="SMB paths", command=self.toggle_shares).grid(row=7, column=0, sticky="w", pady=(8, 4))
+        ttk.Button(pane, text="Diagnostics", command=self.open_diagnostics).grid(row=7, column=1, sticky="e", pady=(8, 4))
         self.show_share_fields()
         ttk.Button(pane, text="Save", command=self.save_settings).grid(row=9, column=1, sticky="e", pady=(10, 0))
+
+    def open_diagnostics(self):
+        if self.diagnostics_window and self.diagnostics_window.winfo_exists():
+            self.diagnostics_window.lift()
+            return
+        window = tk.Toplevel(self.root)
+        self.diagnostics_window = window
+        window.title("FastDL diagnostics")
+        window.minsize(425, 290)
+        pane = ttk.Frame(window, padding=12)
+        pane.pack(fill="both", expand=True)
+        pane.columnconfigure(0, weight=1)
+        pane.rowconfigure(1, weight=1)
+        self.diagnostics_status = tk.StringVar(value="Checking FastDL components…")
+        ttk.Label(pane, textvariable=self.diagnostics_status).grid(row=0, columnspan=2, sticky="w")
+        self.diagnostics_text = tk.Text(pane, wrap="word", height=12, width=65, padx=8, pady=8)
+        scrollbar = ttk.Scrollbar(pane, orient="vertical", command=self.diagnostics_text.yview)
+        self.diagnostics_text.configure(state="disabled", yscrollcommand=scrollbar.set)
+        self.diagnostics_text.grid(row=1, column=0, sticky="nsew", pady=8)
+        scrollbar.grid(row=1, column=1, sticky="ns", pady=8)
+        self.diagnostics_copy = ttk.Button(pane, text="Copy report", command=self.copy_diagnostics)
+        self.diagnostics_copy.grid(row=2, column=0, sticky="e")
+        self.diagnostics_copy.state(["disabled"])
+        if not self.diagnostics_running:
+            self.diagnostics_running = True
+            self.diagnostics_requests.put_nowait(self.folder.get().strip())
+
+    def finish_diagnostics(self, report):
+        self.diagnostics_running = False
+        if not self.diagnostics_window or not self.diagnostics_window.winfo_exists():
+            return
+        self.diagnostics_text.configure(state="normal")
+        self.diagnostics_text.delete("1.0", "end")
+        self.diagnostics_text.insert("1.0", report)
+        self.diagnostics_text.configure(state="disabled")
+        self.diagnostics_status.set("Checks finished. Review the report before sharing.")
+        self.diagnostics_copy.state(["!disabled"])
+
+    def copy_diagnostics(self):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(self.diagnostics_text.get("1.0", "end-1c"))
+        self.diagnostics_status.set("Report copied.")
 
     def connection_label(self):
         return (f"Paired with {self.draft['host']}. Paste a new code to change routers." if self.draft else

@@ -1,0 +1,178 @@
+"""Collect safe local results and join diagnostics requested by a FastDL router."""
+
+import http.client
+import os
+from pathlib import Path
+import queue
+import tempfile
+import threading
+import time
+import urllib.error
+
+from fastdl_app_update import check_latest_release
+from fastdl_windows_sync import Router, RouterRequestError
+
+
+_smb_slot = threading.BoundedSemaphore(1)
+_labels = {
+    "service": "FastDL service", "storage": "Download storage", "updates": "Update check",
+    "bridge": "Extension connection", "pairing": "Router pairing",
+    "smb": "Primary SMB share", "folder": "Sync folder",
+}
+_descriptions = {
+    "ok": "OK", "pending": "No result yet", "ready": "Available and writable",
+    "readable": "Readable", "writable": "Writable", "missing": "Missing or not configured",
+    "denied": "Permission denied or read-only", "full": "No free space", "unavailable": "Unavailable",
+    "unreachable": "Could not connect or received an invalid response", "timeout": "Did not respond in time",
+    "limited": "GitHub temporarily limited requests", "unpaired": "Windows Sync is not paired",
+    "certificate": "Router certificate changed; verify the router and pair again",
+    "rejected": "Router refused the pairing credentials; pair again",
+    "unsupported": "The router does not support this diagnostics request",
+    "background_unavailable": "The extension background process did not respond",
+    "router_unreachable": "The extension could not reach the FastDL diagnostics endpoint",
+}
+_network_errors = (OSError, ValueError, http.client.HTTPException)
+
+
+def _check_folder(path):
+    if not path:
+        return "missing"
+    try:
+        folder = Path(path)
+        if not folder.is_absolute() or str(folder).startswith("\\\\") or not folder.is_dir():
+            return "missing"
+        with tempfile.TemporaryFile(prefix="fastdl-diagnostics-", dir=folder):
+            pass
+        return "writable"
+    except PermissionError:
+        return "denied"
+    except OSError:
+        return "unavailable"
+
+
+def _check_smb(path):
+    if not path:
+        return "missing"
+    if not _smb_slot.acquire(blocking=False):
+        return "timeout"
+    result = queue.Queue(maxsize=1)
+
+    def probe():
+        try:
+            with os.scandir(path):
+                result.put("readable")
+        except PermissionError:
+            result.put("denied")
+        except FileNotFoundError:
+            result.put("missing")
+        except (OSError, ValueError):
+            result.put("unreachable")
+        finally:
+            _smb_slot.release()
+
+    threading.Thread(target=probe, daemon=True).start()
+    try:
+        return result.get(timeout=5)
+    except queue.Empty:
+        return "timeout"
+
+
+def _check_updates(version):
+    try:
+        check_latest_release(version, timeout=5)
+        return "ok"
+    except urllib.error.HTTPError as error:
+        return "limited" if error.code == 429 or (
+            error.code == 403 and error.headers.get("X-RateLimit-Remaining") == "0"
+        ) else "unreachable"
+    except _network_errors:
+        return "unreachable"
+
+
+def _pairing_error(error):
+    if isinstance(error, RouterRequestError):
+        if error.status in (401, 403):
+            return "rejected"
+        if error.status in (400, 404):
+            return "unsupported"
+    if str(error) == "FastDL router certificate changed.":
+        return "certificate"
+    return "unreachable"
+
+
+def _report(run, version, checks):
+    results = (run or {}).get("components", {})
+    lines = ["FastDL diagnostics"]
+    for name, component in (
+        ("Router", results.get("router")),
+        ("Browser extension", results.get("extension")),
+        ("Windows Sync", {"version": version, "checks": checks}),
+    ):
+        if not component:
+            lines.append(f"{name}: No response during this check")
+            continue
+        lines.append(f"{name} v{component['version']}")
+        for check, value in component["checks"].items():
+            lines.append(f"  {_labels.get(check, check)}: {_descriptions.get(value, 'Unknown')}")
+    return "\n".join(lines)
+
+
+def watch_diagnostics(stop, requests, events, get_profile, version):
+    last_run_id = None
+    interval = 5
+    while not stop.is_set():
+        try:
+            folder = requests.get(timeout=interval)
+            manual = True
+        except queue.Empty:
+            folder = None
+            manual = False
+        if stop.is_set():
+            return
+        profile = get_profile()
+        if not profile and not manual:
+            continue
+        router = Router(profile) if profile else None
+        response = {}
+        pairing = "unpaired"
+        if router:
+            try:
+                response = router.request("diagnostics-start" if manual else "diagnostics")
+                pairing = "ok" if response.get("ok") else "unsupported"
+            except _network_errors as error:
+                pairing = _pairing_error(error)
+        interval = 5 if pairing == "ok" else 20
+        run = response.get("run")
+        if not manual and (not run or last_run_id == run["id"] or "windows" in run["components"]):
+            continue
+        share = (profile or {}).get("primary_override") or response.get("primary_share")
+        if not share and pairing != "ok":
+            share = (profile or {}).get("primary_share")
+        checks = {
+            "pairing": pairing,
+            "folder": _check_folder(folder if manual else profile.get("folder")),
+            "smb": _check_smb(share),
+            "updates": _check_updates(version),
+        }
+        if router and run and pairing == "ok":
+            try:
+                submitted = router.request("diagnostics-report", id=run["id"], version=version, checks=checks)
+                if submitted.get("ok"):
+                    last_run_id = run["id"]
+            except _network_errors:
+                pass
+        if manual and router and run:
+            deadline = time.monotonic() + 14
+            while time.monotonic() < deadline and not stop.is_set():
+                try:
+                    updated = router.request("diagnostics").get("run")
+                    if updated and updated["id"] == run["id"]:
+                        run = updated
+                        components = run["components"]
+                        if components.get("extension") and components.get("router", {}).get("checks", {}).get("updates") not in (None, "pending"):
+                            break
+                except _network_errors:
+                    break
+                stop.wait(2)
+        if manual and not stop.is_set():
+            events.put(("diagnostics_ready", _report(run, version, checks)))

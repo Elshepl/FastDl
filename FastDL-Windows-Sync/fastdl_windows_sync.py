@@ -49,6 +49,12 @@ def protect(data, decrypt=False):
         ctypes.windll.kernel32.LocalFree(ctypes.c_void_p(result.data))
 
 
+class RouterRequestError(OSError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
 class Router:
     def __init__(self, config, key=""):
         self.host = config["host"]
@@ -92,7 +98,7 @@ class Router:
                 message = result.get("error", f"FastDL returned HTTP {response.status}.")
                 if response.status == 404:
                     message = "Update FastDL on this router to a version with Windows sync pairing."
-                raise OSError(message)
+                raise RouterRequestError(response.status, message)
             return result
         finally:
             conn.close()

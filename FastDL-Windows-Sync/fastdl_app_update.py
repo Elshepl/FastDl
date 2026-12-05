@@ -50,18 +50,18 @@ def watch_release_events(stop_event, on_release):
             stop_event.wait(5)
 
 
-def _read(url, limit):
+def _read(url, limit, timeout=30):
     request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(request, timeout=30) as response:
+    with urllib.request.urlopen(request, timeout=timeout) as response:
         data = response.read(limit + 1)
     if len(data) > limit:
         raise ValueError("The update file exceeds the allowed size.")
     return data
 
 
-def check_latest_release(current_version):
+def check_latest_release(current_version, timeout=30):
     data = json.loads(_read(
-        f"{RELEASES_URL}/latest/download/{UPDATE_MANIFEST}", 4096
+        f"{RELEASES_URL}/latest/download/{UPDATE_MANIFEST}", 4096, timeout
     ).decode("utf-8"))
     version = data.get("version") if isinstance(data, dict) else None
     if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):

@@ -47,6 +47,10 @@ try:
     import fastdl_update
 except ImportError:
     fastdl_update = None
+try:
+    from fastdl_diagnostics import Diagnostics
+except ImportError:
+    Diagnostics = None
 
 APP_PORT = 6880
 SERVICE_INSTANCE_ID = uuid.uuid4().hex
@@ -6365,6 +6369,12 @@ HTML_PAGE = r'''<!DOCTYPE html>
     outline: 2px solid var(--accent); outline-offset: 2px;
   }
   #settingsModal .settings-disclosure[open] > summary { margin-bottom: 6px; }
+  #fastdlDiagnosticsReport {
+    display: block; width: 100%; min-height: 9em; box-sizing: border-box;
+    padding: 8px; resize: vertical; font: 12px/1.5 monospace;
+    color: var(--text); background: var(--panel); border: 1px solid var(--border);
+  }
+  #fastdlDiagnosticsReport[hidden] { display: none; }
   #settingsModal .settings-panel {
     display: grid; gap: 9px; padding: 10px 11px;
     background: var(--panel2); border: 1px solid var(--border); border-radius: 10px;
@@ -7313,6 +7323,16 @@ html[data-ui="n-aurora"] #downloadsView .aq-stats:has(#diskSecondaryPill:not([hi
             <button type="button" class="danger" id="restartBtn" onclick="restartService()" title="Safe Restart Service">Safe Restart</button>
           </div>
           <div id="restartStatus" class="settings-note" role="status"></div>
+          <div class="settings-row">
+            <div>
+              <span class="settings-label">Diagnostics</span>
+              <span class="settings-note">Check FastDL, the browser extension, and Windows Sync.</span>
+            </div>
+            <button type="button" id="fastdlDiagnosticsStart">Run checks</button>
+            <button type="button" id="fastdlDiagnosticsCopy" hidden>Copy report</button>
+          </div>
+          <div id="fastdlDiagnosticsStatus" class="settings-note" role="status"></div>
+          <textarea id="fastdlDiagnosticsReport" aria-label="Diagnostics report" readonly hidden></textarea>
         </div>
       </section>
     </div>
@@ -8929,6 +8949,7 @@ import("/static/fastdl_isp.js?v=10").catch(() => {});
 import("/static/fastdl_fuckingfast.js?v=4").catch(() => {});
 if (window.location.protocol === "https:") import("/static/fastdl_datanodes.js?v=3").catch(() => {});
 import("/static/fastdl_auto_sync.js?v=12").catch(() => {});
+import("/static/fastdl_diagnostics.js?v=1").catch(() => {});
 try {
   if (localStorage.getItem("fastdl-files-view")) openFileManager(true);
 } catch (error) {}
@@ -9856,6 +9877,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     main_server = None
     theme_stylesheet = None
     auto_sync = None
+    diagnostics = Diagnostics() if Diagnostics else None
     usb_mounts = None
     file_manager = None
     file_manager_assets = {}
@@ -9982,6 +10004,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self._safe_write(icon)
         elif path_only == "/api/state":
             self._send_json(self.manager.get_snapshot())
+        elif path_only == "/api/diagnostics":
+            if self.diagnostics is None or not ipaddress.ip_address(self.client_address[0]).is_private:
+                self._send_json({"ok": False}, 403)
+            else:
+                self._send_json({"ok": True, "run": self.diagnostics.snapshot()})
         elif path_only == "/api/update/version":
             version = fastdl_update.current_version(os.path.dirname(SCRIPT_PATH)) if fastdl_update else None
             self._send_json({"version": version})
@@ -10102,6 +10129,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
         try:
             if p == "/api/auto-sync/client":
                 self._handle_auto_sync_client()
+                return
+            if p == "/api/diagnostics":
+                if self.diagnostics is None or not ipaddress.ip_address(self.client_address[0]).is_private:
+                    self._send_json({"ok": False}, 403, close_conn=True)
+                    return
+                if not 0 < int(self.headers.get("Content-Length", "0")) <= 1024:
+                    self._send_json({"ok": False}, 400, close_conn=True)
+                    return
+                body = self._read_json()
+                if not isinstance(body, dict):
+                    raise ValueError("Invalid diagnostics request.")
+                if body.get("action") == "start":
+                    run = self.diagnostics.start(self.manager, os.path.dirname(SCRIPT_PATH))
+                    self._send_json({"ok": True, "run": run})
+                elif body.get("action") == "extension":
+                    self._send_json({"ok": self.diagnostics.submit("extension", body)})
+                else:
+                    raise ValueError("Unknown diagnostics action.")
                 return
             if p == "/api/files/storage":
                 self._handle_usb_storage(change=True)
@@ -10374,6 +10419,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     return
             else:
                 self.file_manager._authorize(self.headers.get("X-FastDL-File-Key", ""))
+            action = body.get("action")
+            if action in ("diagnostics", "diagnostics-start", "diagnostics-report") and self.diagnostics:
+                if action == "diagnostics-report":
+                    self._send_json({"ok": self.diagnostics.submit("windows", body)})
+                    return
+                if action == "diagnostics-start":
+                    self.diagnostics.start(self.manager, os.path.dirname(SCRIPT_PATH))
+                run = self.diagnostics.snapshot()
+                response = {"ok": True, "run": run}
+                if run and (action == "diagnostics-start" or "windows" not in run["components"]):
+                    response.update(self._windows_smb_paths())
+                self._send_json(response)
+                return
             result = self.auto_sync.update_client(body)
             if body["action"] == "status":
                 result.update(self._windows_smb_paths())
@@ -10386,6 +10444,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     result["entries"] = [entry for entry in result["entries"] if len(entry["relative"]) == 1]
         except self.file_manager_error as error:
             self._send_json({"error": str(error)}, error.status, close_conn=True)
+            return
+        except ValueError:
+            self._send_json({"error": "Invalid Windows sync request."}, 400, close_conn=True)
             return
         self._send_json(result)
 
@@ -10705,6 +10766,11 @@ def _setup_file_manager(manager):
                 assets["/static/" + name] = (asset.read(), media_type + "; charset=utf-8")
     except (ImportError, OSError):
         return
+    try:
+        with open(os.path.join(directory, "fastdl_diagnostics.js"), "rb") as asset:
+            assets["/static/fastdl_diagnostics.js"] = (asset.read(), "text/javascript; charset=utf-8")
+    except OSError:
+        pass
     try:
         with open(os.path.join(directory, "fastdl_sync.js"), "rb") as asset:
             assets["/static/fastdl_sync.js"] = (asset.read(), "text/javascript; charset=utf-8")
