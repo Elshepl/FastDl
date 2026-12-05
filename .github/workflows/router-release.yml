@@ -86,11 +86,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          release_data="$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.0.0" 2>/dev/null || true)"
-          release_id="$(printf '%s' "$release_data" | jq -r '.id // empty' 2>/dev/null || true)"
-          if [[ -n "$release_id" ]]; then
-            gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${release_id}"
-          fi
+          for release_id in 470151168 "$(gh api "repos/${GITHUB_REPOSITORY}/releases/tags/v1.7.0" --jq .id 2>/dev/null || true)"; do
+            if [[ -n "$release_id" ]] && gh api "repos/${GITHUB_REPOSITORY}/releases/${release_id}" >/dev/null 2>&1; then
+              gh api --method DELETE "repos/${GITHUB_REPOSITORY}/releases/${release_id}"
+            fi
+          done
 
       - name: Publish router release
         uses: softprops/action-gh-release@v2
