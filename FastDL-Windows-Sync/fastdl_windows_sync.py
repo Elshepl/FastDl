@@ -397,6 +397,8 @@ class Sync:
         if catalog.get("manual_job"):
             return self.run_manual(catalog)
         if not catalog["available"]:
+            if catalog.get("manual_pending"):
+                return "Waiting for the manual SMB sync slot."
             if catalog.get("enabled") is False:
                 return "Paused in FastDL."
             if catalog.get("transport") == "https":

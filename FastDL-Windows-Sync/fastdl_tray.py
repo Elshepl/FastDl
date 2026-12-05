@@ -128,6 +128,7 @@ def worker(profile, stop, events):
                         delay = 0
                     events.put(("status", result, "idle"))
                 except SyncStopped:
+                    sync.release()
                     delay = 2
                 except WORKER_ERRORS as error:
                     sync.release()

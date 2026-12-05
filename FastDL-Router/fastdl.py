@@ -9775,9 +9775,8 @@ class AutoSyncState:
             if capable:
                 self.manual_clients[client] = now + 30
             manual = self.manual
-            if capable and self._manual_active() and manual["state"] == "queued" and manual["client"] is None:
-                manual["deadline"] = now + 30
-            is_manual = bool(capable and self._manual_active() and manual["deadline"] > now
+            manual_active = self._manual_active()
+            is_manual = bool(capable and manual_active
                              and self.transport != "https" and manual["client"] in (None, client) and not busy)
             job = body.get("job")
             if action == "catalog" and is_manual:
@@ -9788,6 +9787,10 @@ class AutoSyncState:
                         "entries": manual["entries"][manual["index"]:manual["index"] + 1]}
             if job is not None:
                 available = bool(is_manual and job == manual["id"] and manual["client"] == client)
+            elif manual_active:
+                # Let the current automatic transfer yield at its next lease renewal.
+                # An unrelated heartbeat must not keep an unclaimed manual job alive.
+                available = False
             if action == "manual_step":
                 if available and job and body.get("index") == manual["index"]:
                     outcome = body.get("outcome")
@@ -9831,6 +9834,7 @@ class AutoSyncState:
                     self.progress = None
             return {"available": available, "priority": self.priority,
                     "enabled": self.enabled, "transport": self.transport,
+                    "manual_pending": manual_active,
                     "ready": action == "claim" and available and now >= self.client_ready_at}
 
     def set_options(self, body):
