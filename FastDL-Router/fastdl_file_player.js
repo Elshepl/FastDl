@@ -14,6 +14,7 @@ const icons = {
 };
 
 const CAPTION_KEY = "fastdl.player.captions.v1";
+const ARABIC_SUBTITLE_FONT = "/static/fastdl_subtitle_arabic.ttf";
 
 function readCaptionPreferences() {
   try { return JSON.parse(localStorage.getItem(CAPTION_KEY)) || {}; }
@@ -104,7 +105,7 @@ export async function openPlayer(entry, media) {
   if (document.querySelector(".fastdl-player-dialog")) return;
   const css = document.createElement("link");
   css.rel = "stylesheet";
-  css.href = "/static/fastdl_file_player.css?v=4";
+  css.href = "/static/fastdl_file_player.css?v=5";
   document.head.append(css);
   const dialog = document.createElement("dialog");
   dialog.className = "fastdl-player-dialog";
@@ -148,6 +149,7 @@ export async function openPlayer(entry, media) {
           <div class="player-subs" role="group" aria-label="Subtitle tracks"></div>
           <div class="player-caption-appearance">
             <label><span>ASS style</span><select class="player-style" aria-label="ASS style"><option value="original">Original</option><option value="custom">Custom</option></select></label>
+            <label><span>Text direction</span><select class="player-direction" aria-label="Text subtitle direction"><option value="auto">Auto</option><option value="rtl">Right to left</option><option value="ltr">Left to right</option></select></label>
             <label><span>Font</span><select class="player-font" aria-label="Font"><option>Sans-serif</option><option>Tahoma</option><option>Serif</option><option>Monospace</option></select></label>
             <label><span>Size</span><input class="player-size" aria-label="Size" type="number" min="14" max="74" value="26"></label>
             <label><span>Color</span><input class="player-color" aria-label="Color" type="color" value="#ffffff"></label>
@@ -248,7 +250,9 @@ export async function openPlayer(entry, media) {
       if (Math.abs(now - assTime) < .02) return;
       assTime = now;
       const width = Math.max(1, assCanvas.clientWidth);
-      const height = Math.max(1, assCanvas.clientHeight);
+      const ratio = mediaAspectRatio();
+      const height = Math.max(1, picture.dataset.fit === "fill" && ratio
+        ? Math.round(width / ratio) : assCanvas.clientHeight);
       ass.manualRender({ expectedDisplayTime: performance.now(), width, height, mediaTime: now }).catch(() => {});
       return;
     }
@@ -294,12 +298,17 @@ export async function openPlayer(entry, media) {
         layer.className = "player-ass";
         assCanvas = layer;
         picture.append(layer);
+        const hasArabic = /\p{Script=Arabic}/u.test(text);
         const renderer = new JASSUB({
           canvas: layer, subContent: text, queryFonts: false,
           workerUrl: "/static/fastdl_player_ass_worker.js",
           wasmUrl: "/static/fastdl_player_ass.wasm", modernWasmUrl: "/static/fastdl_player_ass_modern.wasm",
           wasmWorkerUrl: "/static/fastdl_player_ass_wasm.js", modernWasmWorkerUrl: "/static/fastdl_player_ass_wasm_modern.js",
-          availableFonts: { "liberation sans": "/static/fastdl_player_ass.woff2" },
+          defaultFont: hasArabic ? "noto sans arabic" : "liberation sans",
+          availableFonts: {
+            "liberation sans": "/static/fastdl_player_ass.woff2",
+            "noto sans arabic": ARABIC_SUBTITLE_FONT,
+          },
           libassMemoryLimit: 32, libassGlyphLimit: 1000,
         });
         await Promise.race([renderer.ready, new Promise((_, reject) => {
@@ -308,7 +317,7 @@ export async function openPlayer(entry, media) {
         if (signal.aborted || request !== subtitleRequest) { renderer.destroy().catch(() => {}); return; }
         ass = renderer;
         assTime = -1;
-        drawCaptions(engine?.time() || 0);
+        layoutCaptions();
         return;
       } catch {
         if (signal.aborted || request !== subtitleRequest) return;
@@ -323,28 +332,42 @@ export async function openPlayer(entry, media) {
     const size = Math.max(14, Math.min(74, Number(find("size").value) || 26));
     const color = find("color").value;
     const font = find("font").value;
+    const direction = find("direction").value;
     for (const element of [captions, captionPreview]) {
       element.style.fontSize = size + "px";
       element.style.color = color;
-      element.style.fontFamily = font;
+      element.style.fontFamily = font.toLowerCase() === "sans-serif"
+        ? '"FastDL Subtitle Arabic", sans-serif'
+        : `${font}, "FastDL Subtitle Arabic", sans-serif`;
+      element.dir = direction;
     }
     if (remember) {
-      try { localStorage.setItem(CAPTION_KEY, JSON.stringify({ size, color, font, style: find("style").value })); }
+      try { localStorage.setItem(CAPTION_KEY, JSON.stringify({ size, color, font, direction, style: find("style").value })); }
       catch {}
     }
+  }
+  function mediaAspectRatio() {
+    const width = video.hidden ? canvas.width : video.videoWidth;
+    const height = video.hidden ? canvas.height : video.videoHeight;
+    return width > 0 && height > 0 ? width / height : 0;
   }
   function layoutCaptions() {
     const width = picture.clientWidth;
     const height = picture.clientHeight;
     if (stage.clientHeight) shell.style.setProperty("--player-stage-height", stage.clientHeight + "px");
-    const mediaWidth = video.hidden ? canvas.width : video.videoWidth;
-    const mediaHeight = video.hidden ? canvas.height : video.videoHeight;
-    const ratio = mediaWidth / mediaHeight;
-    const contain = picture.dataset.fit !== "cover" && picture.dataset.fit !== "fill" && ratio > 0;
-    const x = contain ? Math.max(0, (width - height * ratio) / 2) : 0;
-    const y = contain ? Math.max(0, (height - width / ratio) / 2) : 0;
-    picture.style.setProperty("--caption-box-x", x + "px");
-    picture.style.setProperty("--caption-box-y", y + "px");
+    const ratio = mediaAspectRatio();
+    const fit = picture.dataset.fit;
+    let x = 0;
+    let y = 0;
+    if (ratio && width && height && fit !== "fill") {
+      const scaleWidth = fit === "cover" ? Math.max(width, height * ratio) : Math.min(width, height * ratio);
+      x = (width - scaleWidth) / 2;
+      y = (height - scaleWidth / ratio) / 2;
+    }
+    picture.style.setProperty("--ass-frame-x", x + "px");
+    picture.style.setProperty("--ass-frame-y", y + "px");
+    picture.style.setProperty("--caption-box-x", Math.max(0, x) + "px");
+    picture.style.setProperty("--caption-box-y", Math.max(0, y) + "px");
     assTime = -1;
     drawCaptions(engine?.time() || 0);
   }
@@ -684,6 +707,14 @@ export async function openPlayer(entry, media) {
     layoutCaptions();
   };
   const preferences = readCaptionPreferences();
+  if (["auto", "rtl", "ltr"].includes(preferences.direction)) find("direction").value = preferences.direction;
+  find("direction").onchange = () => {
+    const styled = /\.(ass|ssa)$/i.test(sources[subtitleIndex]?.name || "");
+    const useText = find("direction").value !== "auto" && styled && find("style").value === "original";
+    if (useText) find("style").value = "custom";
+    applyCaptionStyle(true);
+    if (useText) run(showSubtitles);
+  };
   if ([...find("font").options].some(option => option.value === preferences.font)) find("font").value = preferences.font;
   if (Number.isFinite(preferences.size)) find("size").value = Math.max(14, Math.min(74, preferences.size));
   if (/^#[0-9a-f]{6}$/i.test(preferences.color)) find("color").value = preferences.color;

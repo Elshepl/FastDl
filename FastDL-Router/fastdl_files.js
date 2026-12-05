@@ -1115,7 +1115,7 @@ function createManager(downloads, launcher) {
         return;
       }
       if (action === "play") {
-        const { openPlayer } = await import("/static/fastdl_file_player.js?v=1");
+        const { openPlayer } = await import("/static/fastdl_file_player.js?v=2");
         const media = await api("addon-player:open", { ...source, name: entry.name, id: entry.id });
         await openPlayer(entry, media);
         return;

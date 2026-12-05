@@ -8907,7 +8907,7 @@ syncDestinationButton.addEventListener("click", async () => {
 async function openFileManager(restore = false) {
   fileManagerButton.disabled = true;
   try {
-    const files = await import("/static/fastdl_files.js?v=addons-6");
+    const files = await import("/static/fastdl_files.js?v=addons-7");
     await files.open(document.getElementById("downloadsView"), fileManagerButton, restore);
   } catch (error) {
     if (!restore) alert("File Manager is unavailable. Check that its files are installed alongside FastDL.py.");

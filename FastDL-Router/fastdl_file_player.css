@@ -1,3 +1,9 @@
+@font-face {
+  font-family: "FastDL Subtitle Arabic";
+  src: url("/static/fastdl_subtitle_arabic.ttf") format("truetype");
+  font-display: swap;
+  unicode-range: U+0600-06FF, U+0750-077F, U+0870-08FF, U+FB50-FDFF, U+FE70-FEFF;
+}
 .fastdl-player-dialog {
   --player-accent: var(--accent, #8b7eff);
   color: #f6f7ff;
@@ -40,9 +46,9 @@
 .player-picture[data-fit="cover"] { overflow: hidden; }
 .player-picture[data-fit="cover"] > :is(video, canvas:not(.player-ass)) { object-fit: cover; }
 .player-ass {
-  position: absolute; top: var(--caption-box-y, 0px); left: var(--caption-box-x, 0px);
-  width: calc(100% - 2 * var(--caption-box-x, 0px));
-  height: calc(100% - 2 * var(--caption-box-y, 0px));
+  position: absolute; top: var(--ass-frame-y, 0px); left: var(--ass-frame-x, 0px);
+  width: calc(100% - 2 * var(--ass-frame-x, 0px));
+  height: calc(100% - 2 * var(--ass-frame-y, 0px));
   pointer-events: none;
 }
 .player-captions {
@@ -54,7 +60,7 @@
   text-shadow: 0 2px 3px #000, 0 0 6px #000, 1px 1px #000, -1px -1px #000;
   pointer-events: none;
 }
-.controls-hidden .player-captions { bottom: calc(var(--caption-box-y, 0px) + 4%); }
+.player-captions[dir="auto"], .player-caption-preview[dir="auto"] { unicode-bidi: plaintext; }
 .settings-open :is(.player-captions, .player-ass) { visibility: hidden; }
 .fastdl-player-dialog header, .player-controls {
   position: absolute;

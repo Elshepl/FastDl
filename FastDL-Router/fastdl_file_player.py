@@ -49,6 +49,7 @@ class Addon:
               "fastdl_player_ass_wasm.js": "text/javascript", "fastdl_player_ass_wasm_modern.js": "text/javascript",
               "fastdl_player_ass.wasm": "application/wasm", "fastdl_player_ass_modern.wasm": "application/wasm",
               "fastdl_player_ass.woff2": "font/woff2",
+              "fastdl_subtitle_arabic.ttf": "font/ttf",
               "fastdl_file_images.js": "text/javascript", "fastdl_file_images.css": "text/css",
               "fastdl_image_tiff.js": "text/javascript", "fastdl_image_heic.js": "text/javascript",
               "fastdl_image_jxl.js": "text/javascript", "fastdl_image_jxl.wasm": "application/wasm",
