@@ -103,6 +103,8 @@ jobs:
           Move-Item -LiteralPath (Join-Path $output 'FastDL Sync.exe') -Destination $exe
           $hash = (Get-FileHash -LiteralPath $exe -Algorithm SHA256).Hash.ToLowerInvariant()
           [System.IO.File]::WriteAllText("$exe.sha256", "$hash  $([System.IO.Path]::GetFileName($exe))`n", [System.Text.Encoding]::ASCII)
+          $manifest = @{ version = $version } | ConvertTo-Json -Compress
+          Set-Content -LiteralPath (Join-Path $output 'fastdl-windows-update.json') -Value $manifest -Encoding ascii
 
       - name: Upload Windows app
         uses: actions/upload-artifact@v4
@@ -150,6 +152,10 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          manifest="https://github.com/${GITHUB_REPOSITORY}/releases/latest/download/fastdl-windows-update.json"
+          curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
+            --connect-timeout 10 --max-time 20 "$manifest" |
+            python3 -c 'import json, sys; version = json.load(sys.stdin)["version"]; sys.exit(0 if "v" + version == sys.argv[1] else "Windows update manifest does not match the published tag.")' "$GITHUB_REF_NAME"
           topic="$(python3 -c 'import json; print(json.load(open("fastdl-update-channel.json", encoding="utf-8"))["topic"])')"
           curl --fail --silent --show-error --retry 5 --retry-delay 2 \
             --connect-timeout 10 --max-time 30 \

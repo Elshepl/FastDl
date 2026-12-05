@@ -233,12 +233,13 @@ class TrayApplication:
             if manual:
                 messagebox.showerror(APP_NAME, f"Could not check for updates.\n{error}", parent=self.root)
         elif result:
+            already_notified = self.update_available and self.update_available["version"] == result["version"]
             self.update_available = result
             self.update_label = f"Update available · v{result['version']}"
             if manual:
                 if messagebox.askyesno(APP_NAME, f"FastDL Sync v{result['version']} is available. Install it now? The app will restart.", parent=self.root):
                     self.install_update(result)
-            else:
+            elif not already_notified:
                 self.tray.notify(f"FastDL Sync v{result['version']} is ready to install.", APP_TITLE)
         else:
             self.update_available = None

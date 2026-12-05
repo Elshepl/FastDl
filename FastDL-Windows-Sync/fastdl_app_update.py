@@ -10,6 +10,8 @@ import urllib.request
 
 
 REPOSITORY = "Elshepl/FastDl"
+RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
+UPDATE_MANIFEST = "fastdl-windows-update.json"
 USER_AGENT = "FastDL-Windows-Sync-Updater"
 MAX_EXE_BYTES = 100 * 1024 * 1024
 
@@ -32,6 +34,8 @@ def watch_release_events(stop_event, on_release):
         try:
             request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
             with urllib.request.urlopen(request, timeout=90) as response:
+                # Check on reconnect too, in case a release was published offline.
+                on_release()
                 for line in response:
                     if stop_event.is_set():
                         return
@@ -57,22 +61,15 @@ def _read(url, limit):
 
 def check_latest_release(current_version):
     data = json.loads(_read(
-        f"https://api.github.com/repos/{REPOSITORY}/releases/latest", 512 * 1024
+        f"{RELEASES_URL}/latest/download/{UPDATE_MANIFEST}", 4096
     ).decode("utf-8"))
-    tag = data.get("tag_name", "")
-    match = re.fullmatch(r"v(\d+\.\d+\.\d+)", tag)
-    if not match:
-        raise ValueError("The latest GitHub release has an invalid FastDL version.")
-    version = match.group(1)
+    version = data.get("version") if isinstance(data, dict) else None
+    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise ValueError("The Windows update manifest has an invalid FastDL version.")
     if version == current_version:
         return None
-    exe_name = f"FastDL-Sync-{version}.exe"
-    assets = {asset.get("name"): asset for asset in data.get("assets", [])}
-    exe, checksum = assets.get(exe_name), assets.get(exe_name + ".sha256")
-    if not exe or not checksum:
-        raise ValueError("The latest release is missing the Windows app or its checksum.")
-    return {"version": version, "exe_url": exe["browser_download_url"],
-            "checksum_url": checksum["browser_download_url"]}
+    exe_url = f"{RELEASES_URL}/download/v{version}/FastDL-Sync-{version}.exe"
+    return {"version": version, "exe_url": exe_url, "checksum_url": exe_url + ".sha256"}
 
 
 def download_update(release):
