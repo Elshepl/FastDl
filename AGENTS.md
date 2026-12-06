@@ -20,6 +20,11 @@
 - Keep `FileManager.heal_usb_smb_permissions()` running on router startup (daemon thread in `fastdl.py`) and during File Manager listing/sync (`_list`, `_completed_sync_files`, `_disk_sync_entries`, `smb_manual_entries`) so existing `root`-owned `0o600`/`0o700` USB entries are healed immediately on boot without waiting for a sync poll.
 - Keep the `smb_permissions` check in `FastDL-Router/fastdl_diagnostics.py` (scanning ancestors up to the mountpoint boundary as well as the download tree) so SMB permission lockouts are immediately distinguishable from network/share issues.
 
+## Chrome Web Store & extension packaging
+- Keep the unified FastDL version line strictly increasing from `1.8.0` upward (`1.8.1`, `1.8.2`, ...): Chrome Web Store strictly rejects `manifest.json` `"version"` values lower than or equal to the previously uploaded `1.6.0` on item `lnfbaipheddoppfgaacllpbjnhjdoija`, and `v1.8.0`+ sorts cleanly above legacy `v1.7.0`–`v1.7.3` git tags in `.github/workflows/router-release.yml`. Never reset the version back to `1.0.x`.
+- Keep both extension packages in sync on every extension/version release: the AES-256 encrypted `FastDL-ISP-Extension-Encrypted.zip` for GitHub releases, and an unencrypted `.zip` (`manifest.json` at root) for Chrome Web Store (`Unlisted` visibility) when submitting store updates.
+- Whenever permissions in `FastDL-ISP-Extension-v1.6.0-v4/manifest.json` change (including `activeTab`, `debugger`, `browsingData`, `offscreen`, `cookies`, `host_permissions`, or `optional_host_permissions`), update both `FastDL-ISP-Extension-v1.6.0-v4/privacy.html` and `docs/privacy.html` (published via GitHub Pages on `main` `/docs` at `https://elshepl.github.io/FastDl/privacy.html`) and update the Chrome Web Store Privacy practices justifications to match.
+
 ## Git & release safety
 - Before running `git tag vX.Y.Z`, verify `git commit` succeeded (never chain `git commit ...; git tag ...` without checking exit code, and ensure `user.name`/`user.email` are set) because pushing a `v*` tag immediately starts `FastDL Unified Release` on GitHub Actions.
 - Never commit or write archive passwords, local machine paths, or `fastdl-update-channel.json` topics into docs, diagnostics, or logs.
