@@ -48,7 +48,9 @@ def watch_release_events(stop_event, on_release, channel='stable'):
     topic = _update_topic()
     if not topic:
         return
-    url = f"https://ntfy.sh/{topic + ('-beta' if channel == 'beta' else '')}/json"
+    if channel == "beta":
+        topic = "fastdl-beta-" + topic.removeprefix("fastdl-update-")
+    url = f"https://ntfy.sh/{topic}/json"
     while not stop_event.is_set():
         try:
             request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})

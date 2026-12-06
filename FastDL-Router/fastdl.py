@@ -8942,7 +8942,7 @@ document.addEventListener("visibilitychange", () => {
 const fastdlUpdateTopic = "__FASTDL_UPDATE_TOPIC__";
 if (fastdlUpdateTopic) {
   for (const channel of ["stable", "beta"]) {
-    const topic = channel === "beta" ? fastdlUpdateTopic + "-beta" : fastdlUpdateTopic;
+    const topic = channel === "beta" ? fastdlUpdateTopic.replace(/^fastdl-update-/, "fastdl-beta-") : fastdlUpdateTopic;
     const releaseEvents = new EventSource(`https://ntfy.sh/${topic}/sse`);
     const checkChannel = () => {
       if (channelSelect.value === channel) checkFastDLUpdate();

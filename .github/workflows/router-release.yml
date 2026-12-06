@@ -190,7 +190,7 @@ jobs:
           topic="$(python3 -c 'import json; print(json.load(open("fastdl-update-channel.json", encoding="utf-8"))["topic"])')"
           if [[ "$CHANNEL" == beta ]]; then
             manifest="https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/beta-feed/update.json?version=$VERSION"
-            topic="$topic-beta"
+            topic="fastdl-beta-${topic#fastdl-update-}"
           fi
           curl --fail --silent --show-error --location --retry 5 --retry-all-errors \
             --connect-timeout 10 --max-time 20 "$manifest" |

@@ -1,2 +1,2 @@
-APP_VERSION = "1.8.1"
+APP_VERSION = "1.8.3"
 APP_CHANNEL = "stable"
