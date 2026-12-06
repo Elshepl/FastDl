@@ -10100,11 +10100,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             else:
                 self._send_json({"ok": True, "run": self.diagnostics.snapshot(include_local=True)})
         elif path_only == "/api/update/version":
-            version = fastdl_update.current_version(os.path.dirname(SCRIPT_PATH)) if fastdl_update else None
             directory = os.path.dirname(SCRIPT_PATH)
-            self._send_json({"version": version,
-                             "channel": fastdl_update.update_preference(directory) if fastdl_update else "stable",
-                             "installed_channel": fastdl_update.installed_channel(directory) if fastdl_update else "stable"})
+            self._send_json(fastdl_update.local_status(directory) if fastdl_update else
+                            {"version": None, "channel": "stable", "installed_channel": "stable"})
         elif path_only == "/api/update":
             if not fastdl_update:
                 self._send_json({"ok": False, "error": "Router updates are not installed on this FastDL version."}, 503)
@@ -11042,12 +11040,43 @@ class ReusableHTTPServer(http.server.ThreadingHTTPServer):
     request_queue_size = 64
     tls_context = None
     tls_context_provider = None
+    legacy_update_probe = False
+
+    def _serve_legacy_update_probe(self, request):
+        # FastDL 1.8.1–1.8.4 verify updates over plaintext HTTP on IPv4 loopback.
+        with request.makefile("rb") as source:
+            if source.readline(128) != b"GET /api/update/version HTTP/1.1\r\n":
+                return
+            remaining = 4096
+            while remaining > 0:
+                header = source.readline(remaining + 1)
+                if header == b"\r\n":
+                    break
+                if not header:
+                    return
+                remaining -= len(header)
+            else:
+                return
+        if fastdl_update:
+            state = fastdl_update.local_status(os.path.dirname(SCRIPT_PATH))
+            payload = json.dumps(state).encode("utf-8")
+            headers = ("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n"
+                       f"Content-Length: {len(payload)}\r\nConnection: close\r\n\r\n")
+            request.sendall(headers.encode("ascii") + payload)
 
     def process_request_thread(self, request, client_address):
         context = self.tls_context_provider() if self.tls_context_provider is not None else self.tls_context
         if context is not None:
             try:
                 request.settimeout(10)
+                if (self.legacy_update_probe and client_address[0] == "127.0.0.1"
+                        and request.recv(1, socket.MSG_PEEK) == b"G"):
+                    try:
+                        request.settimeout(1)
+                        self._serve_legacy_update_probe(request)
+                    finally:
+                        self.close_request(request)
+                    return
                 request = context.wrap_socket(request, server_side=True)
             except OSError:
                 self.close_request(request)
@@ -11155,6 +11184,7 @@ def main():
             pass
     srv = ReusableHTTPServer(("0.0.0.0", APP_PORT), Handler)
     srv.tls_context = tls_context
+    srv.legacy_update_probe = True
     Handler.main_server = srv
     lan_server = _fastdl_lan_https_server(SCRIPT_PATH)
 

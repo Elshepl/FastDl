@@ -24,6 +24,7 @@
 .fastdl-player-dialog .player-flip { position: relative; }
 .fastdl-player-dialog .player-stage {
   display: grid;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
   place-items: center;
   height: min(68dvh, 68vw);
   min-height: min(280px, 72dvh);
@@ -32,8 +33,10 @@
   touch-action: none;
   container-type: size;
 }
-.player-picture { position: relative; width: 100%; height: 100%; }
+.player-picture { position: relative; width: 100%; height: 100%; min-width: 0; min-height: 0; isolation: isolate; }
 .player-picture > :is(video, canvas:not(.player-ass)) {
+  position: absolute;
+  inset: 0;
   display: block;
   width: 100%;
   height: 100%;
@@ -49,19 +52,27 @@
   position: absolute; top: var(--ass-frame-y, 0px); left: var(--ass-frame-x, 0px);
   width: calc(100% - 2 * var(--ass-frame-x, 0px));
   height: calc(100% - 2 * var(--ass-frame-y, 0px));
-  pointer-events: none;
+  z-index: 1; pointer-events: none;
 }
 .player-captions {
   position: absolute;
+  z-index: 1;
   bottom: max(calc(var(--caption-box-y, 0px) + 2.8%), min(15%, 72px));
-  inset-inline: max(5%, var(--caption-box-x, 0px));
+  inset-inline: 0;
+  width: max-content;
+  max-width: calc(100% - 2 * max(5%, var(--caption-box-x, 0px)));
+  margin-inline: auto;
   text-align: center;
-  white-space: pre-line;
+  line-height: 1.23;
+  overflow-wrap: anywhere;
   text-shadow: 0 2px 3px #000, 0 0 6px #000, 1px 1px #000, -1px -1px #000;
   pointer-events: none;
 }
-.player-captions[dir="auto"], .player-caption-preview[dir="auto"] { unicode-bidi: plaintext; }
-.settings-open :is(.player-captions, .player-ass) { visibility: hidden; }
+.player-captions > span { display: block; }
+.player-captions > span[dir="auto"] { unicode-bidi: plaintext; }
+.player-touch-captions .player-captions { pointer-events: auto; touch-action: none; user-select: none; }
+.player-captions[data-ass-guide] { color: transparent !important; text-shadow: none; }
+.player-captions[data-ass-guide][style] { top: auto !important; bottom: max(calc(var(--caption-box-y, 0px) + 2.8%), min(15%, 72px)) !important; }
 .fastdl-player-dialog header, .player-controls {
   position: absolute;
   inset-inline: 0;
@@ -162,10 +173,9 @@
 }
 .player-pane-playback label { padding: .45rem .55rem; background: #ffffff07; border-radius: 9px; }
 .player-pane :is(select, input) { max-width: min(61%, 13rem); font: inherit; color: #f3f5ff; }
-.player-pane :is(select, input[type=number]) {
+.player-pane select {
   min-width: 0; background: #20263a; border: 1px solid #4b536b; border-radius: 7px; padding: .36rem;
 }
-.player-pane input[type=number] { width: 3.65rem; }
 .player-pane input[type=color] { width: 2rem; height: 1.65rem; padding: 2px; border: 0; border-radius: 5px; background: #353a4b; cursor: pointer; }
 .player-track-heading { display: flex; align-items: center; justify-content: space-between; font-size: .86rem; padding-inline: .2rem; }
 .player-subs { display: grid; gap: 3px; max-height: min(145px, 24dvh); overflow: auto; overscroll-behavior: contain; }
@@ -184,10 +194,12 @@
   border-top: 1px solid #ffffff25; padding: .55rem .18rem 0;
 }
 .player-caption-appearance label { font-size: .78rem; }
-.player-caption-preview {
-  text-align: center; line-height: 1.16; min-height: 1.3em; padding: .32rem; margin-top: .12rem;
-  border-radius: 8px; background: #080b14; overflow-wrap: anywhere;
+.player-caption-appearance .player-size-setting { grid-column: 1 / -1; min-height: 32px; }
+.player-size-setting input[type=range] {
+  flex: 1; min-width: 0; max-width: none; min-height: 26px; margin: 0 .25rem;
+  accent-color: var(--player-accent); cursor: pointer;
 }
+.player-size-value { min-width: 3.5em; text-align: end; font-variant-numeric: tabular-nums; }
 .player-status:not(:empty), .player-gesture:not([hidden]) {
   position: absolute;
   z-index: 1;
@@ -207,6 +219,8 @@
   width: 100%; max-width: none; height: 100%; max-height: none; border: 0; border-radius: 0; background: #030407;
 }
 :is(.player-shell:fullscreen, .player-expanded) .player-stage { height: 100dvh; }
+.player-expanded { position: fixed; inset: 0; }
+.player-expanded .player-shell { width: 100%; height: 100%; }
 @media (orientation: portrait) {
   .fastdl-player-dialog.player-rotated .player-shell { width: 100%; height: 100%; overflow: hidden; }
   .fastdl-player-dialog.player-rotated .player-flip {
@@ -225,6 +239,10 @@
   .player-volume { display: none; }
   .player-buttons { gap: .22rem; }
   .player-time { font-size: .76rem; margin-inline-start: .22rem; }
+  .player-settings[data-section="subtitles"] .player-options {
+    bottom: max(65px, calc(var(--player-stage-height, 68dvh) * .32));
+    max-height: min(440px, calc(var(--player-stage-height, 68dvh) * .68 - 45px));
+  }
 }
 @media (max-width: 370px) {
   .fastdl-player-dialog :is(.player-back, .player-forward) { display: none; }

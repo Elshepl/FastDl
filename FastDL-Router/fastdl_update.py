@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check and safely apply FastDL router releases from GitHub."""
 import hashlib
+import http.client
 import json
 import os
 from pathlib import Path
@@ -91,6 +92,11 @@ def installed_channel(directory):
     except (OSError, ValueError, KeyError, TypeError):
         return "stable"
     return channel if channel in CHANNELS else "stable"
+
+
+def local_status(directory):
+    return {"version": current_version(directory), "channel": update_preference(directory),
+            "installed_channel": installed_channel(directory)}
 
 
 def check_latest(directory=None):
@@ -184,17 +190,46 @@ def _stop_service():
     raise RuntimeError("FastDL did not stop in time; update cancelled.")
 
 
-def _wait_for_service(version, channel):
+def _read_service_status(protocol, expected_certificate):
+    if protocol == "HTTPS":
+        context = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+        context.check_hostname = False
+        context.verify_mode = ssl.CERT_NONE
+        connection = http.client.HTTPSConnection("127.0.0.1", 6880, timeout=1, context=context)
+    else:
+        connection = http.client.HTTPConnection("127.0.0.1", 6880, timeout=1)
+    try:
+        connection.connect()
+        if expected_certificate is not None and connection.sock.getpeercert(binary_form=True) != expected_certificate:
+            raise OSError("FastDL local TLS certificate did not match the configured certificate.")
+        connection.request("GET", "/api/update/version")
+        response = connection.getresponse()
+        if response.status != 200:
+            raise OSError("FastDL local health endpoint did not return HTTP 200.")
+        return json.loads(response.read(4096))
+    finally:
+        connection.close()
+
+
+def _wait_for_service(directory, version, channel):
+    tls = Path(directory) / "fastdl-tls"
+    protocol = "HTTPS" if tls.is_dir() else "HTTP"
+    expected_certificate = None
+    if protocol == "HTTPS":
+        certificate = re.search(r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----",
+                                (tls / "server.pem").read_text(encoding="ascii"), re.DOTALL)
+        if not certificate:
+            raise RuntimeError("Update startup check / HTTPS certificate is missing.")
+        expected_certificate = ssl.PEM_cert_to_DER_cert(certificate.group())
     for _ in range(25):
         try:
-            with urllib.request.urlopen("http://127.0.0.1:6880/api/update/version", timeout=1) as response:
-                state = json.loads(response.read(4096))
-            if state.get("version") == version and state.get("installed_channel") == channel:
+            state = _read_service_status(protocol, expected_certificate)
+            if isinstance(state, dict) and state.get("version") == version and state.get("installed_channel") == channel:
                 return
-        except (OSError, ValueError):
+        except (OSError, ValueError, http.client.HTTPException):
             pass
         time.sleep(1)
-    raise RuntimeError("FastDL did not respond with the installed version and channel.")
+    raise RuntimeError(f"Update startup check / {protocol} / installed version and channel were not confirmed.")
 
 
 def _install(directory, script_path, archive, version, channel='stable'):
@@ -241,7 +276,7 @@ def _install(directory, script_path, archive, version, channel='stable'):
                 created.append((target, None))
             os.replace(str(staged), str(target))
         subprocess.check_call(["/etc/init.d/fastdl", "start"])
-        _wait_for_service(version, channel)
+        _wait_for_service(root, version, channel)
     except Exception:
         if service_stopped and created:
             subprocess.call(["/etc/init.d/fastdl", "stop"], stdout=subprocess.DEVNULL,

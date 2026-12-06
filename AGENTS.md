@@ -33,3 +33,7 @@
 - Keep the numeric version unique across channels. Publish a stable tag `vX.Y.Z` from `main` and a beta tag `beta-vX.Y.Z` from `beta`. Merge approved code before preparing a new stable version.
 - Stable stays GitHub Latest. Beta is a prerelease and has a separate feed and notification. Wait for packaging, feed verification, and notifications to finish successfully before reporting a release.
 - Keep beta changes compatible with the supported stable router, Windows installer and persisted settings. Test mixed versions and an explicit beta-to-stable return before publishing beta changes that affect storage or pairing.
+
+## Router HTTPS update recovery
+- Retain the IPv4 loopback-only legacy GET /api/update/version probe on the primary listener for upgrades from 1.8.1 through 1.8.4. Never dispatch plaintext requests from that compatibility path to the general web handler or expose it on LAN addresses.
+- Test the old updater against a real TLS listener before releasing a compatible router package. The current updater should select TLS from the service configuration and verify the configured leaf certificate before requesting health.
