@@ -163,7 +163,9 @@ jobs:
           if ! gh api "$api/git/ref/heads/beta-feed" --silent; then
             gh api "$api/git/refs" -f ref=refs/heads/beta-feed -f sha="$GITHUB_SHA" --silent
           fi
-          old="$(gh api "$api/contents/update.json?ref=beta-feed" --jq .sha 2>/dev/null || true)"
+          if ! old="$(gh api "$api/contents/update.json?ref=beta-feed" --jq .sha 2>/dev/null)"; then
+            old=''
+          fi
           if [[ -n "$old" ]]; then
             previous="$(gh api "$api/git/blobs/$old" --jq .content | base64 -d | jq -r .version)"
             if [[ "$previous" != "$VERSION" && "$(printf '%s\n' "$previous" "$VERSION" | sort -V | tail -1)" != "$VERSION" ]]; then
