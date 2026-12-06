@@ -13,6 +13,8 @@ import urllib.request
 
 REPOSITORY = "Elshepl/FastDl"
 RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
+BETA_FEED = f"https://raw.githubusercontent.com/{REPOSITORY}/beta-feed/update.json"
+CHANNELS = ("stable", "beta")
 UPDATE_MANIFEST = "fastdl-windows-update.json"
 USER_AGENT = "FastDL-Windows-Sync-Updater"
 MAX_EXE_BYTES = 100 * 1024 * 1024
@@ -42,11 +44,11 @@ def _update_topic():
     return topic if re.fullmatch(r"fastdl-update-[0-9a-f]{48}", str(topic)) else ""
 
 
-def watch_release_events(stop_event, on_release):
+def watch_release_events(stop_event, on_release, channel='stable'):
     topic = _update_topic()
     if not topic:
         return
-    url = f"https://ntfy.sh/{topic}/json"
+    url = f"https://ntfy.sh/{topic + ('-beta' if channel == 'beta' else '')}/json"
     while not stop_event.is_set():
         try:
             request = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
@@ -76,30 +78,48 @@ def _read(url, limit, timeout=30):
     return data
 
 
-def check_latest_release(current_version, timeout=30):
-    data = json.loads(_read(
-        f"{RELEASES_URL}/latest/download/{UPDATE_MANIFEST}", 4096, timeout
-    ).decode("utf-8"))
+def update_preference(directory, channel=None):
+    path = Path(directory) / "update-channel.txt"
+    if channel is not None:
+        if channel not in CHANNELS:
+            raise ValueError("Invalid update channel.")
+        path.parent.mkdir(parents=True, exist_ok=True)
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(channel, encoding="ascii")
+        temporary.replace(path)
+        return channel
+    try:
+        stored = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return "stable"
+    return stored if stored in CHANNELS else "stable"
+
+
+def check_latest_release(current_version, timeout=30, channel="stable", installed_channel="stable"):
+    if channel not in CHANNELS:
+        raise ValueError("Invalid update channel.")
+    url = BETA_FEED if channel == "beta" else f"{RELEASES_URL}/latest/download/{UPDATE_MANIFEST}"
+    data = json.loads(_read(url, 4096, timeout))
     version = data.get("version") if isinstance(data, dict) else None
-    if not isinstance(version, str) or not re.fullmatch(r"\d+\.\d+\.\d+", version):
-        raise ValueError("The Windows update manifest has an invalid FastDL version.")
-    if version == current_version:
+    if (not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}", version)
+            or data.get("channel", "stable") != channel):
+        raise ValueError("The Windows update manifest has an invalid FastDL version or channel.")
+    target = tuple(map(int, version.split(".")))
+    current = tuple(map(int, current_version.split(".")))
+    rollback = channel == "stable" and installed_channel == "beta" and target < current
+    if rollback and target < (1, 8, 1):
+        raise ValueError("This stable release predates update channels.")
+    if not rollback and target <= current:
         return None
-    asset = data.get("asset")
-    if asset is None:
-        asset = f"FastDL-Sync-{version}.exe"
-    elif not isinstance(asset, str) or not ASSET_PATTERN.fullmatch(asset):
-        raise ValueError("The Windows update manifest has an invalid installer name.")
-    mode = data.get("mode")
-    if mode not in ("installer", "portable"):
-        mode = "installer" if asset.startswith("FastDL-Sync-Setup-") else "portable"
-    exe_url = f"{RELEASES_URL}/download/v{version}/{asset}"
+    asset = f"FastDL-Sync-Setup-{version}.exe"
+    if data.get("asset") != asset or data.get("mode") != "installer":
+        raise ValueError("The Windows update manifest has an invalid installer.")
+    tag = f"beta-v{version}" if channel == "beta" else f"v{version}"
+    exe_url = f"{RELEASES_URL}/download/{tag}/{asset}"
     return {
-        "version": version,
-        "asset": asset,
-        "mode": mode,
-        "exe_url": exe_url,
-        "checksum_url": exe_url + ".sha256",
+        "version": version, "channel": channel, "rollback": rollback,
+        "asset": asset, "mode": "installer",
+        "exe_url": exe_url, "checksum_url": exe_url + ".sha256",
     }
 
 

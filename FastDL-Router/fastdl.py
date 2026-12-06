@@ -7330,6 +7330,16 @@ html[data-ui="n-aurora"] #downloadsView .aq-stats:has(#diskSecondaryPill:not([hi
           </div>
           <div id="restartStatus" class="settings-note" role="status"></div>
           <div class="settings-row">
+            <label for="fastdlUpdateChannel" class="settings-label">Update channel</label>
+            <select id="fastdlUpdateChannel" disabled>
+              <option value="stable">Stable</option>
+              <option value="beta">Beta</option>
+            </select>
+            <button type="button" id="fastdlCheckUpdate">Check for updates</button>
+          </div>
+          <div id="fastdlUpdateStatus" class="settings-note" role="status"></div>
+          <button type="button" id="fastdlSettingsInstallUpdate" hidden></button>
+          <div class="settings-row">
             <div>
               <span class="settings-label">Diagnostics</span>
               <span class="settings-note">Check FastDL, the browser extension, and Windows Sync.</span>
@@ -8829,25 +8839,68 @@ document.addEventListener("visibilitychange", () => {
 
 document.getElementById("settingsBtn").addEventListener("click", openSettingsModal);
 const fastdlUpdateButton = document.getElementById("fastdlUpdateBtn");
-async function checkFastDLUpdate() {
-  if (fastdlUpdateButton.disabled) return;
-  try {
-    const response = await fetch("/api/update", { cache: "no-store" });
-    const state = await response.json();
-    if (!response.ok || !state.ok) throw new Error(state.error || "Update check failed.");
-    if (fastdlUpdateButton.disabled) return;
-    if (!state.update_available) {
-      fastdlUpdateButton.hidden = true;
-      return;
-    }
-    fastdlUpdateButton.hidden = false;
+const channelSelect = document.getElementById("fastdlUpdateChannel");
+const updateStatus = document.getElementById("fastdlUpdateStatus");
+const settingsInstall = document.getElementById("fastdlSettingsInstallUpdate");
+const updateCheck = document.getElementById("fastdlCheckUpdate");
+let updateState, updateCheckId = 0, changingChannel = false;
+function showUpdateTarget(state) {
+  updateState = state?.update_available ? state : null;
+  fastdlUpdateButton.hidden = settingsInstall.hidden = !updateState;
+  if (updateState) {
+    const label = state.rollback ? "Return to Stable" : "Update available";
     fastdlUpdateButton.dataset.state = "available";
-    fastdlUpdateButton.textContent = `Update available · ${state.latest_version}`;
-    fastdlUpdateButton.title = state.release_notes || `Install FastDL ${state.latest_version}`;
-  } catch (error) {
-    if (!fastdlUpdateButton.disabled) fastdlUpdateButton.hidden = true;
+    fastdlUpdateButton.textContent = settingsInstall.textContent = `${label} · ${state.latest_version}`;
   }
 }
+async function checkFastDLUpdate() {
+  if (fastdlUpdateButton.disabled || changingChannel) return;
+  const checkId = ++updateCheckId;
+  try {
+    const local = await fetch("/api/update/version", {cache: "no-store"}).then(response => response.json());
+    if (checkId !== updateCheckId) return;
+    channelSelect.value = local.channel;
+    channelSelect.disabled = false;
+    const installed = `Installed: ${local.version} (${local.installed_channel})`;
+    updateStatus.textContent = installed;
+    const response = await fetch("/api/update", { cache: "no-store" });
+    const state = await response.json();
+    if (checkId !== updateCheckId || fastdlUpdateButton.disabled) return;
+    if (!response.ok || !state.ok) throw new Error(state.error || "Update check failed.");
+    showUpdateTarget(state);
+    updateStatus.textContent = `${installed} · ${state.channel}: ${state.latest_version}`;
+  } catch (error) {
+    if (checkId === updateCheckId && !fastdlUpdateButton.disabled) {
+      showUpdateTarget(null);
+      updateStatus.textContent = error.message;
+    }
+  }
+}
+async function postFastDLUpdate(body) {
+  const response = await fetch("/api/update", {
+    method: "POST", headers: { "Content-Type": "application/json", "X-FastDL-UI": "1" },
+    body: JSON.stringify(body)
+  });
+  const result = await response.json();
+  if (!response.ok || !result.ok) throw new Error(result.error || "Update request failed.");
+  return result;
+}
+channelSelect.addEventListener("change", async () => {
+  ++updateCheckId;
+  changingChannel = true;
+  channelSelect.disabled = true;
+  showUpdateTarget(null);
+  try {
+    await postFastDLUpdate({action: "channel", channel: channelSelect.value});
+  } catch (error) {
+    alert(error.message);
+  } finally {
+    changingChannel = false;
+    await checkFastDLUpdate();
+  }
+});
+updateCheck.addEventListener("click", checkFastDLUpdate);
+settingsInstall.addEventListener("click", () => fastdlUpdateButton.click());
 async function waitForFastDLVersion(version) {
   const deadline = Date.now() + 120000;
   while (Date.now() < deadline) {
@@ -8864,26 +8917,21 @@ async function waitForFastDLVersion(version) {
   throw new Error("FastDL could not confirm the update. Reopen this page to check the installed version.");
 }
 fastdlUpdateButton.addEventListener("click", async () => {
-  if (!confirm("Install the FastDL router update now? FastDL will restart; active downloads will pause and resume after restart.")) return;
+  if (!updateState) return;
+  const {latest_version: version, channel, rollback} = updateState;
+  const action = rollback ? "Return to" : "Install";
+  if (!confirm(`${action} FastDL ${version} (${channel})? FastDL will restart and active downloads will pause.`)) return;
+  settingsInstall.disabled = channelSelect.disabled = true;
   fastdlUpdateButton.disabled = true;
   fastdlUpdateButton.dataset.state = "busy";
   fastdlUpdateButton.textContent = "Updating…";
   try {
-    const response = await fetch("/api/update", {
-      method: "POST", headers: { "Content-Type": "application/json", "X-FastDL-UI": "1" }, body: "{}"
-    });
-    const result = await response.json();
-    if (!response.ok || !result.ok) throw new Error(result.error || "Could not start the update.");
-    if (!result.version) {
-      fastdlUpdateButton.disabled = false;
-      checkFastDLUpdate();
-      return;
-    }
+    const result = await postFastDLUpdate({version, channel});
     await waitForFastDLVersion(result.version);
     location.reload();
   } catch (error) {
     alert(error.message);
-    fastdlUpdateButton.disabled = false;
+    fastdlUpdateButton.disabled = settingsInstall.disabled = false;
     checkFastDLUpdate();
   }
 });
@@ -8893,15 +8941,21 @@ document.addEventListener("visibilitychange", () => {
 });
 const fastdlUpdateTopic = "__FASTDL_UPDATE_TOPIC__";
 if (fastdlUpdateTopic) {
-  const releaseEvents = new EventSource(`https://ntfy.sh/${fastdlUpdateTopic}/sse`);
-  releaseEvents.addEventListener("open", checkFastDLUpdate);
-  releaseEvents.addEventListener("message", event => {
-    try {
-      const notice = JSON.parse(event.data);
-      if (notice.event === "message") checkFastDLUpdate();
-    } catch (error) {}
-  });
+  for (const channel of ["stable", "beta"]) {
+    const topic = channel === "beta" ? fastdlUpdateTopic + "-beta" : fastdlUpdateTopic;
+    const releaseEvents = new EventSource(`https://ntfy.sh/${topic}/sse`);
+    const checkChannel = () => {
+      if (channelSelect.value === channel) checkFastDLUpdate();
+    };
+    releaseEvents.addEventListener("open", checkChannel);
+    releaseEvents.addEventListener("message", event => {
+      try {
+        if (JSON.parse(event.data).event === "message") checkChannel();
+      } catch (error) {}
+    });
+  }
 }
+
 const fileManagerButton = document.getElementById("fileManagerBtn");
 const syncDestinationButton = document.getElementById("fastdlSyncDestination");
 const syncDestinationStatus = document.getElementById("fastdlSyncDestinationStatus");
@@ -10047,7 +10101,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_json({"ok": True, "run": self.diagnostics.snapshot(include_local=True)})
         elif path_only == "/api/update/version":
             version = fastdl_update.current_version(os.path.dirname(SCRIPT_PATH)) if fastdl_update else None
-            self._send_json({"version": version})
+            directory = os.path.dirname(SCRIPT_PATH)
+            self._send_json({"version": version,
+                             "channel": fastdl_update.update_preference(directory) if fastdl_update else "stable",
+                             "installed_channel": fastdl_update.installed_channel(directory) if fastdl_update else "stable"})
         elif path_only == "/api/update":
             if not fastdl_update:
                 self._send_json({"ok": False, "error": "Router updates are not installed on this FastDL version."}, 503)
@@ -10323,7 +10380,14 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     self._send_json({"ok": False, "error": "Router updates are not installed on this FastDL version."}, 503)
                 else:
                     try:
-                        self._send_json(fastdl_update.start_apply(os.path.dirname(SCRIPT_PATH), SCRIPT_PATH))
+                        directory = os.path.dirname(SCRIPT_PATH)
+                        if body.get("action") == "channel":
+                            channel = body.get("channel")
+                            if channel not in fastdl_update.CHANNELS:
+                                raise ValueError("Invalid update channel.")
+                            self._send_json({"ok": True, "channel": fastdl_update.update_preference(directory, channel)})
+                        else:
+                            self._send_json(fastdl_update.start_apply(directory, SCRIPT_PATH, body.get("version"), body.get("channel")))
                     except (OSError, ValueError, RuntimeError, http.client.HTTPException) as error:
                         self._send_json({"ok": False, "error": str(error)}, 502)
             elif p == "/api/clear_done":

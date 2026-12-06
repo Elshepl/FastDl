@@ -9,8 +9,9 @@ import threading
 import time
 import urllib.error
 
-from fastdl_app_update import check_latest_release
-from fastdl_windows_sync import Router, RouterRequestError, RouterTransportError, SMBSourceError
+from fastdl_app_update import check_latest_release, update_preference
+from fastdl_version import APP_CHANNEL
+from fastdl_windows_sync import HOME, Router, RouterRequestError, RouterTransportError, SMBSourceError
 
 
 _smb_slot = threading.BoundedSemaphore(1)
@@ -104,7 +105,7 @@ def _check_archive_shares(shares):
 
 def _check_updates(version):
     try:
-        check_latest_release(version, timeout=5)
+        check_latest_release(version, timeout=5, channel=update_preference(HOME), installed_channel=APP_CHANNEL)
         return "ok"
     except urllib.error.HTTPError as error:
         return "limited" if error.code == 429 or (

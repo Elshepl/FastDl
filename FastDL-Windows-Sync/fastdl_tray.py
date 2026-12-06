@@ -21,8 +21,8 @@ from PIL import Image
 import pystray
 
 from fastdl_windows_sync import HOME, FOLDER_CONFIG, Router, Sync, SyncStopped, name_part, pair_windows, protect
-from fastdl_version import APP_VERSION
-from fastdl_app_update import UpdateError, check_latest_release, download_update, start_replacement, watch_release_events
+from fastdl_version import APP_CHANNEL, APP_VERSION
+from fastdl_app_update import UpdateError, check_latest_release, download_update, start_replacement, update_preference, watch_release_events
 from fastdl_diagnostics import describe_sync_failure, watch_diagnostics
 
 
@@ -187,6 +187,8 @@ class TrayApplication:
                        "Connecting to FastDL…" if profile else "Choose Settings to get started.")
         self.status_kind = "idle"
         self.archive_entries = {}
+        self.update_channel = update_preference(HOME)
+        self.update_installing = False
         self.update_checking = False
         self.update_check_pending = False
         self.update_available = None
@@ -223,11 +225,13 @@ class TrayApplication:
             self.open_settings()
         self.refresh_worker()
         self.check_for_updates()
-        threading.Thread(
-            target=watch_release_events,
-            args=(self.update_watcher_stop, lambda: self.events.put(("update_signal",))),
-            daemon=True,
-        ).start()
+        for channel in ("stable", "beta"):
+            threading.Thread(
+                target=watch_release_events,
+                args=(self.update_watcher_stop,
+                      lambda channel=channel: self.events.put(("update_signal", channel)), channel),
+                daemon=True,
+            ).start()
         threading.Thread(
             target=watch_diagnostics,
             args=(self.update_watcher_stop, self.diagnostics_requests, self.events,
@@ -239,6 +243,8 @@ class TrayApplication:
         return lambda _icon, _item: self.events.put((command,))
 
     def check_for_updates(self, manual=False):
+        if self.update_installing:
+            return
         if self.update_checking:
             self.update_check_pending = True
             return
@@ -246,15 +252,17 @@ class TrayApplication:
         self.update_label = "Checking for updates…"
         self.tray.update_menu()
 
+        channel = self.update_channel
+
         def check():
             try:
-                result = check_latest_release(APP_VERSION)
-                self.events.put(("update_checked", manual, result, None, None))
+                result = check_latest_release(APP_VERSION, channel=channel, installed_channel=APP_CHANNEL)
+                self.events.put(("update_checked", channel, manual, result, None, None))
             except urllib.error.HTTPError as error:
                 diag = f"Update check / HTTP {error.code}" if 100 <= error.code <= 999 else "Update check / unreachable or invalid manifest"
-                self.events.put(("update_checked", manual, None, str(error), diag))
+                self.events.put(("update_checked", channel, manual, None, str(error), diag))
             except Exception as error:
-                self.events.put(("update_checked", manual, None, str(error), "Update check / unreachable or invalid manifest"))
+                self.events.put(("update_checked", channel, manual, None, str(error), "Update check / unreachable or invalid manifest"))
 
         threading.Thread(target=check, daemon=True).start()
 
@@ -262,6 +270,7 @@ class TrayApplication:
         if not getattr(sys, "frozen", False):
             messagebox.showerror(APP_NAME, "Automatic updates are available in the installed EXE.", parent=self.root)
             return
+        self.update_installing = True
         self.update_label = f"Downloading v{release['version']}…"
         self.tray.update_menu()
 
@@ -276,8 +285,12 @@ class TrayApplication:
 
         threading.Thread(target=install, daemon=True).start()
 
-    def finish_update_check(self, manual, result, error, diag=None):
+    def finish_update_check(self, channel, manual, result, error, diag=None):
         self.update_checking = False
+        if channel != self.update_channel:
+            self.update_check_pending = False
+            self.check_for_updates()
+            return
         if error:
             self.last_update_failure = (time.monotonic(), diag or "Update check / unreachable or invalid manifest")
             self.update_label = "Check for updates"
@@ -288,9 +301,10 @@ class TrayApplication:
                 self.last_update_failure = None
             already_notified = self.update_available and self.update_available["version"] == result["version"]
             self.update_available = result
-            self.update_label = f"Update available · v{result['version']}"
+            action = "Return to Stable" if result["rollback"] else "Install update"
+            self.update_label = f"{action} · v{result['version']}"
             if manual:
-                if messagebox.askyesno(APP_NAME, f"FastDL Sync v{result['version']} is available. Install it now? The app will restart.", parent=self.root):
+                if messagebox.askyesno(APP_NAME, f"{action} v{result['version']} ({channel})? The app will restart.", parent=self.root):
                     self.install_update(result)
             elif not already_notified:
                 self.tray.notify(f"FastDL Sync v{result['version']} is ready to install.", APP_TITLE)
@@ -307,6 +321,7 @@ class TrayApplication:
             self.root.after(1500, self.check_for_updates)
 
     def finish_update_download(self, release, downloaded, error, diag=None):
+        self.update_installing = False
         if error:
             self.last_update_failure = (time.monotonic(), diag or "Update package / download package")
             self.update_label = f"Update available · v{release['version']}"
@@ -358,7 +373,7 @@ class TrayApplication:
                     self.begin_exit()
                 elif action == "update":
                     if self.update_available:
-                        if messagebox.askyesno(APP_NAME, f"Install FastDL Sync v{self.update_available['version']} now? The app will restart.", parent=self.root):
+                        if not self.update_installing and messagebox.askyesno(APP_NAME, f"{self.update_label} ({self.update_channel})? The app will restart.", parent=self.root):
                             self.install_update(self.update_available)
                     else:
                         self.check_for_updates(manual=True)
@@ -366,7 +381,7 @@ class TrayApplication:
                     self.finish_update_check(*args)
                 elif action == "update_downloaded":
                     self.finish_update_download(*args)
-                elif action == "update_signal":
+                elif action == "update_signal" and args[0] == self.update_channel:
                     self.check_for_updates()
                 elif action == "diagnostics_ready":
                     self.finish_diagnostics(args[0])
@@ -497,7 +512,24 @@ class TrayApplication:
         ttk.Button(pane, text="SMB paths", command=self.toggle_shares).grid(row=7, column=0, sticky="w", pady=(8, 4))
         ttk.Button(pane, text="Diagnostics", command=self.open_diagnostics).grid(row=7, column=1, sticky="e", pady=(8, 4))
         self.show_share_fields()
+        ttk.Label(pane, text=f"Installed channel: {APP_CHANNEL.title()} · Update channel").grid(row=10, column=0, sticky="w", pady=(12, 0))
+        self.channel_choice = ttk.Combobox(pane, values=("Stable", "Beta"), state="readonly", width=10)
+        self.channel_choice.set(self.update_channel.title())
+        self.channel_choice.grid(row=10, column=1, sticky="e", pady=(12, 0))
+        self.channel_choice.bind("<<ComboboxSelected>>", self.change_update_channel)
+        ttk.Button(pane, text="Check for updates", command=lambda: self.check_for_updates(manual=True)).grid(row=11, column=1, sticky="e", pady=(8, 0))
         ttk.Button(pane, text="Save", command=self.save_settings).grid(row=9, column=1, sticky="e", pady=(10, 0))
+
+    def change_update_channel(self, _event):
+        if not self.update_installing:
+            try:
+                self.update_channel = update_preference(HOME, self.channel_choice.get().lower())
+            except OSError:
+                messagebox.showerror(APP_NAME, "Could not save the update channel.", parent=self.root)
+            else:
+                self.update_available = None
+                self.check_for_updates()
+        self.channel_choice.set(self.update_channel.title())
 
     def open_diagnostics(self):
         if self.diagnostics_window and self.diagnostics_window.winfo_exists():

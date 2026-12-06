@@ -28,3 +28,8 @@
 ## Git & release safety
 - Before running `git tag vX.Y.Z`, verify `git commit` succeeded (never chain `git commit ...; git tag ...` without checking exit code, and ensure `user.name`/`user.email` are set) because pushing a `v*` tag immediately starts `FastDL Unified Release` on GitHub Actions.
 - Never commit or write archive passwords, local machine paths, or `fastdl-update-channel.json` topics into docs, diagnostics, or logs.
+
+## Stable and beta releases
+- Keep the numeric version unique across channels. Publish a stable tag `vX.Y.Z` from `main` and a beta tag `beta-vX.Y.Z` from `beta`. Merge approved code before preparing a new stable version.
+- Stable stays GitHub Latest. Beta is a prerelease and has a separate feed and notification. Wait for packaging, feed verification, and notifications to finish successfully before reporting a release.
+- Keep beta changes compatible with the supported stable router, Windows installer and persisted settings. Test mixed versions and an explicit beta-to-stable return before publishing beta changes that affect storage or pairing.

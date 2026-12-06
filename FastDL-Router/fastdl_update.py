@@ -11,6 +11,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import urllib.error
 import urllib.request
 import zipfile
 
@@ -21,6 +22,9 @@ ARCHIVE_NAME = "fastdl-router-update.zip"
 CHECKSUM_NAME = ARCHIVE_NAME + ".sha256"
 MAX_ARCHIVE_BYTES = 64 * 1024 * 1024
 MAX_UNPACKED_BYTES = 128 * 1024 * 1024
+RELEASES_URL = f"https://github.com/{REPOSITORY}/releases"
+BETA_FEED = f"https://raw.githubusercontent.com/{REPOSITORY}/beta-feed/update.json"
+CHANNELS = ("stable", "beta")
 USER_AGENT = "FastDL-Router-Updater"
 
 
@@ -62,76 +66,103 @@ def current_version(directory=None):
         return "0.0.0"
 
 
+def update_preference(directory, channel=None):
+    path = Path(directory) / "fastdl-update-preference"
+    if channel is not None:
+        if channel not in CHANNELS:
+            raise ValueError("Invalid update channel.")
+        with tempfile.NamedTemporaryFile(mode="w", dir=path.parent, delete=False) as output:
+            output.write(channel)
+        try:
+            os.replace(output.name, path)
+        finally:
+            Path(output.name).unlink(missing_ok=True)
+        return channel
+    try:
+        stored = path.read_text(encoding="ascii").strip()
+    except (OSError, UnicodeError):
+        return "stable"
+    return stored if stored in CHANNELS else "stable"
+
+
+def installed_channel(directory):
+    try:
+        channel = json.loads((Path(directory) / "fastdl_version.json").read_text())["channel"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return "stable"
+    return channel if channel in CHANNELS else "stable"
+
+
 def check_latest(directory=None):
+    directory = Path(directory or Path(__file__).resolve().parent)
     current = current_version(directory)
-    url = "https://api.github.com/repos/{}/releases/latest".format(REPOSITORY)
-    release = json.loads(_request(url, 512 * 1024, "application/vnd.github+json").decode("utf-8"))
-    tag = release.get("tag_name", "")
-    if not tag.startswith(RELEASE_PREFIX):
-        raise ValueError("The latest GitHub release is not a FastDL release.")
-    version = tag[len(RELEASE_PREFIX):]
-    # GitHub's latest release is authoritative. Comparing for inequality also
-    # supports the one-time version reset from the 1.7.x line to 1.0.1.
-    update_available = version != current
-    assets = {item.get("name"): item for item in release.get("assets", [])}
-    archive = assets.get(ARCHIVE_NAME)
-    checksum = assets.get(CHECKSUM_NAME)
-    if update_available and (not archive or not checksum):
-        raise ValueError("This release is missing the router update package or checksum.")
+    channel = update_preference(directory)
+    installed = installed_channel(directory)
+    url = BETA_FEED if channel == "beta" else f"{RELEASES_URL}/latest/download/fastdl-windows-update.json"
+    manifest = json.loads(_request(url, 4096))
+    if not isinstance(manifest, dict):
+        raise ValueError("Invalid update manifest.")
+    version = manifest.get("version")
+    if (not isinstance(version, str) or not re.fullmatch(r"[0-9]{1,6}(?:\.[0-9]{1,6}){2}", version)
+            or manifest.get("channel", "stable") != channel):
+        raise ValueError("Invalid update manifest.")
+    rollback = channel == "stable" and installed == "beta" and _version_tuple(version) < _version_tuple(current)
+    if rollback and _version_tuple(version) < (1, 8, 1):
+        raise ValueError("This stable release predates update channels.")
+    tag = f"beta-v{version}" if channel == "beta" else f"v{version}"
+    base = f"{RELEASES_URL}/download/{tag}"
     return {
-        "ok": True,
-        "current_version": current,
-        "latest_version": version,
-        "update_available": update_available,
-        "release_url": release.get("html_url", ""),
-        "archive_url": archive.get("browser_download_url", "") if archive else "",
-        "checksum_url": checksum.get("browser_download_url", "") if checksum else "",
-        "release_notes": (release.get("body") or "")[:4000],
+        "ok": True, "channel": channel, "installed_channel": installed, "rollback": rollback,
+        "current_version": current, "latest_version": version,
+        "update_available": rollback or _version_tuple(version) > _version_tuple(current),
+        "release_url": f"{RELEASES_URL}/tag/{tag}",
+        "archive_url": f"{base}/{ARCHIVE_NAME}", "checksum_url": f"{base}/{CHECKSUM_NAME}",
     }
 
 
-def start_apply(directory, script_path):
+def start_apply(directory, script_path, expected_version, expected_channel):
     state = check_latest(directory)
-    if not state["update_available"]:
-        return {"ok": True, "message": "FastDL is already up to date.", **state}
+    if (not state["update_available"] or expected_version != state["latest_version"]
+            or expected_channel != state["channel"]):
+        raise ValueError("The update target changed. Check for updates again.")
     command = [sys.executable, "-B", str(Path(__file__).resolve()), "--apply",
-               str(Path(directory).resolve()), str(Path(script_path).resolve())]
-    log_path = "/tmp/fastdl-update.log"
-    with open(log_path, "ab") as log:
+               str(Path(directory).resolve()), str(Path(script_path).resolve()), json.dumps(state)]
+    with open("/tmp/fastdl-update.log", "a") as log:
         subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=log, stderr=log,
                          close_fds=True, start_new_session=True)
-    return {"ok": True, "message": "Update downloaded. FastDL will restart shortly.",
-            "version": state["latest_version"]}
+    return {"ok": True, "message": "FastDL update started.", "version": state["latest_version"]}
 
 
-def _download_release(directory):
-    state = check_latest(directory)
-    if not state["update_available"]:
-        raise ValueError("FastDL is already up to date.")
+def _download_release(state):
     archive = _request(state["archive_url"], MAX_ARCHIVE_BYTES)
     checksum_text = _request(state["checksum_url"], 256).decode("ascii", "strict")
     match = re.fullmatch(r"([0-9a-fA-F]{64})\s+\*?fastdl-router-update\.zip\s*", checksum_text)
     if not match or hashlib.sha256(archive).hexdigest().lower() != match.group(1).lower():
         raise ValueError("The update checksum is invalid. No files were changed.")
-    return state, archive
+    return archive
 
 
 def _safe_members(zf):
     result = []
     total = 0
+    seen = set()
     for info in zf.infolist():
         name = info.filename.replace("\\", "/")
-        parts = name.split("/")
+        parts = name.rstrip("/").split("/")
         if (not name or name.startswith("/") or any(part in ("", ".", "..") for part in parts)
                 or ":" in parts[0]):
             raise ValueError("The update archive contains an unsafe path.")
         if name.endswith("/"):
             continue
-        if name in ("fastdl_files.key", "fastdl_isp.key") or name.startswith("fastdl-tls/"):
+        if (name in ("fastdl_files.key", "fastdl_isp.key", "fastdl-update-preference", ".fastdl-update.lock")
+                or name.startswith(("fastdl-tls/", ".fastdl-update-"))):
             raise ValueError("The update archive contains a protected router secret.")
         mode = (info.external_attr >> 16) & 0xFFFF
         if mode and (mode & 0o170000) == 0o120000:
             raise ValueError("The update archive contains a symbolic link.")
+        if name in seen:
+            raise ValueError("Duplicate file in update archive.")
+        seen.add(name)
         total += info.file_size
         if total > MAX_UNPACKED_BYTES:
             raise ValueError("The unpacked update is larger than the allowed limit.")
@@ -153,7 +184,20 @@ def _stop_service():
     raise RuntimeError("FastDL did not stop in time; update cancelled.")
 
 
-def _install(directory, script_path, archive, version):
+def _wait_for_service(version, channel):
+    for _ in range(25):
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:6880/api/update/version", timeout=1) as response:
+                state = json.loads(response.read(4096))
+            if state.get("version") == version and state.get("installed_channel") == channel:
+                return
+        except (OSError, ValueError):
+            pass
+        time.sleep(1)
+    raise RuntimeError("FastDL did not respond with the installed version and channel.")
+
+
+def _install(directory, script_path, archive, version, channel='stable'):
     root = Path(directory).resolve()
     stage = Path(tempfile.mkdtemp(prefix=".fastdl-update-", dir=str(root)))
     backup = stage / "backup"
@@ -162,6 +206,7 @@ def _install(directory, script_path, archive, version):
     extracted.mkdir()
     replacements = []
     created = []
+    service_stopped = False
     try:
         from io import BytesIO
         with zipfile.ZipFile(BytesIO(archive)) as zf:
@@ -180,11 +225,12 @@ def _install(directory, script_path, archive, version):
                 replacements.append((staged, target))
 
         version_file = extracted / "fastdl_version.json"
-        if not version_file.is_file():
-            version_file.write_text(json.dumps({"version": version}) + "\n", encoding="utf-8")
-            replacements.append((version_file, root / "fastdl_version.json"))
+        metadata = json.loads(version_file.read_text(encoding="utf-8"))
+        if metadata["version"] != version or metadata.get("channel", "stable") != channel:
+            raise ValueError("The package version or channel does not match the confirmed update.")
 
         _stop_service()
+        service_stopped = True
         for staged, target in replacements:
             target.parent.mkdir(parents=True, exist_ok=True)
             if target.exists():
@@ -195,11 +241,11 @@ def _install(directory, script_path, archive, version):
                 created.append((target, None))
             os.replace(str(staged), str(target))
         subprocess.check_call(["/etc/init.d/fastdl", "start"])
-        time.sleep(3)
-        if subprocess.call(["/etc/init.d/fastdl", "running"], stdout=subprocess.DEVNULL,
-                           stderr=subprocess.DEVNULL):
-            raise RuntimeError("FastDL did not start after the update.")
+        _wait_for_service(version, channel)
     except Exception:
+        if service_stopped and created:
+            subprocess.call(["/etc/init.d/fastdl", "stop"], stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
         for target, saved in reversed(created):
             try:
                 if saved is None:
@@ -208,25 +254,29 @@ def _install(directory, script_path, archive, version):
                     os.replace(str(saved), str(target))
             except OSError:
                 pass
-        try:
+        if service_stopped:
             subprocess.call(["/etc/init.d/fastdl", "start"], stdout=subprocess.DEVNULL,
-                             stderr=subprocess.DEVNULL)
-        except OSError:
-            pass
+                            stderr=subprocess.DEVNULL)
         raise
     finally:
         shutil.rmtree(str(stage), ignore_errors=True)
 
 
-def apply(directory, script_path):
-    time.sleep(2)
-    state, archive = _download_release(directory)
-    _install(directory, script_path, archive, state["latest_version"])
+def apply(directory, script_path, state):
+    import fcntl
+
+    with open(Path(directory) / ".fastdl-update.lock", "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        if (current_version(directory) != state["current_version"]
+                or update_preference(directory) != state["channel"]):
+            raise ValueError("The installed version or selected channel changed.")
+        archive = _download_release(state)
+        _install(directory, script_path, archive, state["latest_version"], state["channel"])
 
 
-if __name__ == "__main__" and len(sys.argv) == 4 and sys.argv[1] == "--apply":
+if __name__ == "__main__" and len(sys.argv) == 5 and sys.argv[1] == "--apply":
     try:
-        apply(sys.argv[2], sys.argv[3])
+        apply(sys.argv[2], sys.argv[3], json.loads(sys.argv[4]))
     except Exception as error:
         with open("/tmp/fastdl-update.log", "a") as log:
             log.write("FastDL update failed: {}\n".format(error))
