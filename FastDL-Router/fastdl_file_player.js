@@ -15,6 +15,7 @@ const icons = {
 
 const CAPTION_KEY = "fastdl.player.captions.v1";
 const ARABIC_SUBTITLE_FONT = "/static/fastdl_subtitle_arabic.ttf";
+const clamp = (value, min, max) => Math.max(min, Math.min(max, value));
 
 function readCaptionPreferences() {
   try { return JSON.parse(localStorage.getItem(CAPTION_KEY)) || {}; }
@@ -53,7 +54,7 @@ function parseSubtitles(text, ass) {
       return [{ start: timestamp(fields[1] || ""), end: timestamp(fields[2] || ""), value }];
     }).sort((a, b) => a.start - b.start);
   }
-  return text.replace(/\r/g, "").split(/\n\s*\n/).flatMap(block => {
+  return text.replace(/\r/g, "").trimEnd().split(/\n\s*\n/).flatMap(block => {
     const lines = block.split("\n");
     const at = lines.findIndex(line => line.includes("-->"));
     if (at < 0) return [];
@@ -105,7 +106,7 @@ export async function openPlayer(entry, media) {
   if (document.querySelector(".fastdl-player-dialog")) return;
   const css = document.createElement("link");
   css.rel = "stylesheet";
-  css.href = "/static/fastdl_file_player.css?v=5";
+  css.href = "/static/fastdl_file_player.css?v=6";
   document.head.append(css);
   const dialog = document.createElement("dialog");
   dialog.className = "fastdl-player-dialog";
@@ -151,10 +152,9 @@ export async function openPlayer(entry, media) {
             <label><span>ASS style</span><select class="player-style" aria-label="ASS style"><option value="original">Original</option><option value="custom">Custom</option></select></label>
             <label><span>Text direction</span><select class="player-direction" aria-label="Text subtitle direction"><option value="auto">Auto</option><option value="rtl">Right to left</option><option value="ltr">Left to right</option></select></label>
             <label><span>Font</span><select class="player-font" aria-label="Font"><option>Sans-serif</option><option>Tahoma</option><option>Serif</option><option>Monospace</option></select></label>
-            <label><span>Size</span><input class="player-size" aria-label="Size" type="number" min="14" max="74" value="26"></label>
+            <label class="player-size-setting"><span>Size</span><input class="player-size" aria-label="Subtitle size" type="range" min="14" max="74" step="1" value="26"><output class="player-size-value">26 px</output></label>
             <label><span>Color</span><input class="player-color" aria-label="Color" type="color" value="#ffffff"></label>
           </div>
-          <div class="player-caption-preview" dir="auto">معاينة الترجمة</div>
         </div>
       </div></details>
       <button type="button" class="player-rotate" hidden></button>
@@ -186,12 +186,15 @@ export async function openPlayer(entry, media) {
   let switchInProgress = false;
   const attempted = new Set();
   const mobile = navigator.userAgentData?.mobile || matchMedia("(pointer: coarse)").matches;
+  shell.classList.toggle("player-touch-captions", mobile);
   const nativeFirst = mobile && /\.(mp4|m4v|mov|webm)$/i.test(entry.name);
   const softwareHevc = /\.(mkv|mp4|m4v|mov)$/i.test(entry.name) ? ["hevc"] : [];
   const modes = nativeFirst ? ["native", "codecs", ...softwareHevc]
     : /\.mkv$/i.test(entry.name) ? ["codecs", ...softwareHevc, "native"] : ["codecs", "native", ...softwareHevc];
   let playing = false;
   let cueList = [];
+  let subtitleCache;
+  let displayedCaption = "";
   let ass = null;
   let assCanvas = null;
   let assTime = -1;
@@ -200,7 +203,8 @@ export async function openPlayer(entry, media) {
   let seekJob;
   const volumeControl = find("volume");
   const settings = find("settings");
-  const captionPreview = find("caption-preview");
+  const sizeControl = find("size");
+  const directionControl = find("direction");
   const rotateButton = find("rotate");
   const hud = find("gesture");
   let brightness = 1;
@@ -212,6 +216,9 @@ export async function openPlayer(entry, media) {
   let touch;
   let rotation = "";
   let openedFullscreenForRotation = false;
+  let captionPosition = null;
+  let captionGesture;
+  const captionPointers = new Map();
   function showControls() {
     shell.classList.remove("controls-hidden");
     clearTimeout(controlTimer);
@@ -246,17 +253,14 @@ export async function openPlayer(entry, media) {
   };
   const run = fn => Promise.resolve().then(() => !signal.aborted && fn()).catch(setError);
   function drawCaptions(now) {
-    if (ass) {
-      if (Math.abs(now - assTime) < .02) return;
+    if (ass && Math.abs(now - assTime) >= .02) {
       assTime = now;
-      const width = Math.max(1, assCanvas.clientWidth);
-      const ratio = mediaAspectRatio();
-      const height = Math.max(1, picture.dataset.fit === "fill" && ratio
-        ? Math.round(width / ratio) : assCanvas.clientHeight);
-      ass.manualRender({ expectedDisplayTime: performance.now(), width, height, mediaTime: now }).catch(() => {});
-      return;
+      const { clientWidth: width, clientHeight: height } = assCanvas;
+      if (width && height) {
+        ass.manualRender({ expectedDisplayTime: performance.now(), width, height, mediaTime: now }, !playing).catch(() => {});
+      }
     }
-    if (!cueList.length) return;
+    captions.toggleAttribute("data-ass-guide", Boolean(ass));
     let left = 0;
     let right = cueList.length;
     while (left < right) {
@@ -266,15 +270,31 @@ export async function openPlayer(entry, media) {
     }
     const lines = cueList.slice(Math.max(0, left - 12), left).filter(cue => now < cue.end).map(cue => cue.value);
     const text = lines.join("\n");
-    if (captions.textContent !== text) captions.textContent = text;
-    captions.hidden = !text;
+    if (displayedCaption !== text) {
+      displayedCaption = text;
+      captions.replaceChildren(...(text ? text.split("\n").map(line => {
+        const row = document.createElement("span");
+        row.dir = directionControl.value;
+        row.textContent = line || "\u00a0";
+        return row;
+      }) : []));
+    }
+    captions.hidden = !text || Boolean(ass && !mobile);
+    if (captionPosition !== null && !ass) placeCaption(captionPosition);
   }
-  function clearSubtitles() {
+  function clearStyledSubtitles() {
     if (ass) ass.destroy().catch(() => {});
     ass = null;
     assCanvas?.remove();
     assCanvas = null;
+    assTime = -1;
+    captions.removeAttribute("data-ass-guide");
+  }
+  function clearSubtitles() {
+    clearStyledSubtitles();
     cueList = [];
+    displayedCaption = "";
+    captions.replaceChildren();
     captions.hidden = true;
   }
   async function showSubtitles() {
@@ -282,14 +302,20 @@ export async function openPlayer(entry, media) {
     clearSubtitles();
     const item = sources[subtitleIndex];
     if (!item) return;
-    let response;
-    if (!item.file) {
-      response = await fetch(item.url, { signal });
-      if (!response.ok) throw new Error("Could not read the subtitle file.");
+    if (subtitleCache?.item !== item) {
+      let response = item.file;
+      if (!response) {
+        response = await fetch(item.url, { signal });
+        if (!response.ok) throw new Error("Could not read the subtitle file.");
+      }
+      const decoded = subtitleText(await response.arrayBuffer());
+      if (signal.aborted || request !== subtitleRequest) return;
+      subtitleCache = { item, text: decoded };
     }
-    const text = subtitleText(await (item.file || response).arrayBuffer());
-    if (signal.aborted || request !== subtitleRequest) return;
+    const text = subtitleCache.text;
     const styled = /\.(ass|ssa)$/i.test(item.name);
+    cueList = parseSubtitles(text, styled);
+    drawCaptions(engine?.time() || 0);
     if (styled && find("style").value === "original") {
       try {
         const { default: JASSUB } = await import("/static/fastdl_player_ass.js?v=1");
@@ -321,29 +347,51 @@ export async function openPlayer(entry, media) {
         return;
       } catch {
         if (signal.aborted || request !== subtitleRequest) return;
-        clearSubtitles();
+        clearStyledSubtitles();
         status.textContent = "Styled ASS renderer unavailable. Using text subtitles.";
       }
     }
-    cueList = parseSubtitles(text, styled);
     drawCaptions(engine?.time() || 0);
   }
   function applyCaptionStyle(remember = false) {
-    const size = Math.max(14, Math.min(74, Number(find("size").value) || 26));
+    const size = Number(sizeControl.value);
     const color = find("color").value;
     const font = find("font").value;
-    const direction = find("direction").value;
-    for (const element of [captions, captionPreview]) {
-      element.style.fontSize = size + "px";
-      element.style.color = color;
-      element.style.fontFamily = font.toLowerCase() === "sans-serif"
-        ? '"FastDL Subtitle Arabic", sans-serif'
-        : `${font}, "FastDL Subtitle Arabic", sans-serif`;
-      element.dir = direction;
-    }
+    const direction = directionControl.value;
+    find("size-value").textContent = size + " px";
+    captions.style.fontSize = size + "px";
+    captions.style.color = color;
+    captions.style.fontFamily = font.toLowerCase() === "sans-serif"
+      ? '"FastDL Subtitle Arabic", sans-serif'
+      : `${font}, "FastDL Subtitle Arabic", sans-serif`;
+    for (const row of captions.children) row.dir = direction;
+    if (captionPosition !== null) placeCaption(captionPosition);
     if (remember) {
-      try { localStorage.setItem(CAPTION_KEY, JSON.stringify({ size, color, font, direction, style: find("style").value })); }
+      try { localStorage.setItem(CAPTION_KEY, JSON.stringify({
+        size, color, font, direction, style: find("style").value,
+        mobilePosition: mobile ? captionPosition : preferences.mobilePosition
+      })); }
       catch {}
+    }
+  }
+  function placeCaption(position) {
+    const height = picture.clientHeight;
+    if (!height || captions.hidden) return;
+    const margin = 8;
+    const top = clamp(position * height, margin, Math.max(margin, height - captions.offsetHeight - margin));
+    captions.style.top = top + "px";
+    captions.style.bottom = "auto";
+  }
+
+  function useCustomCaptionStyle() {
+    if (!/\.(ass|ssa)$/i.test(sources[subtitleIndex]?.name || "") || find("style").value === "custom") return;
+    find("style").value = "custom";
+    if (subtitleCache?.item === sources[subtitleIndex]) {
+      subtitleRequest++;
+      clearStyledSubtitles();
+      drawCaptions(engine?.time() || 0);
+    } else {
+      run(showSubtitles);
     }
   }
   function mediaAspectRatio() {
@@ -526,12 +574,12 @@ export async function openPlayer(entry, media) {
     const expand = () => {
       const expanded = dialog.classList.toggle("player-expanded");
       setControl(find("full"), expanded ? "exit" : "full", expanded ? "Exit fullscreen" : "Fullscreen");
+      requestAnimationFrame(layoutCaptions);
     };
     try {
       if (dialog.classList.contains("player-expanded")) expand();
       else if (document.fullscreenElement === shell) await document.exitFullscreen();
       else if (document.fullscreenEnabled && shell.requestFullscreen) await shell.requestFullscreen();
-      else if (!video.hidden && video.webkitEnterFullscreen) video.webkitEnterFullscreen();
       else expand();
     } catch {
       expand();
@@ -578,6 +626,7 @@ export async function openPlayer(entry, media) {
     clearTimeout(controlTimer);
     clearTimeout(hudTimer);
     clearTimeout(tapTimer);
+    clearTimeout(captionGesture?.timer);
     engineAbort?.abort();
     abort.abort();
     audioContext?.close().catch(() => {});
@@ -589,7 +638,7 @@ export async function openPlayer(entry, media) {
     const expanded = document.fullscreenElement === shell;
     if (!expanded && (rotation || openedFullscreenForRotation)) clearRotation(false).catch(() => {});
     setControl(find("full"), expanded ? "exit" : "full", expanded ? "Exit fullscreen" : "Fullscreen");
-    layoutCaptions();
+    requestAnimationFrame(layoutCaptions);
   }, { signal });
   find("close").onclick = () => dialog.close();
   find("name").textContent = entry.name;
@@ -616,7 +665,6 @@ export async function openPlayer(entry, media) {
   find("mute").onclick = () => setVolume(Number(volumeControl.value) ? 0 : restoreVolume);
   volumeControl.oninput = () => setVolume(Number(volumeControl.value));
   settings.addEventListener("toggle", () => {
-    shell.classList.toggle("settings-open", settings.open);
     showControls();
   });
   dialog.addEventListener("cancel", event => {
@@ -628,6 +676,7 @@ export async function openPlayer(entry, media) {
   find("settings-close").onclick = () => { settings.open = false; settings.querySelector("summary").focus(); };
   for (const section of ["playback", "subtitles"]) {
     find("tab-" + section).onclick = () => {
+      settings.dataset.section = section;
       for (const tab of ["playback", "subtitles"]) {
         find("tab-" + tab).setAttribute("aria-pressed", String(tab === section));
         find("pane-" + tab).hidden = tab !== section;
@@ -647,7 +696,74 @@ export async function openPlayer(entry, media) {
     }
     return { x: event.clientX - box.left, y: event.clientY - box.top };
   }
+  function pointerDistance() {
+    const [first, second] = captionPointers.values();
+    return Math.max(12, Math.hypot(first.x - second.x, first.y - second.y));
+  }
+  function startCaptionGesture(event) {
+    if (!mobile || settings.open || event.pointerType !== "touch" ||
+        (!captionGesture && !captions.contains(event.target))) return false;
+    if (captionPointers.size >= 2 || captionGesture?.mode === "finished") return true;
+    const point = gesturePoint(event);
+    captionPointers.set(event.pointerId, point);
+    stage.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    if (!captionGesture) {
+      lastTap = null;
+      clearTimeout(tapTimer);
+      captionGesture = { mode: "hold", origin: point,
+        top: captions.offsetTop, changed: false };
+      captionGesture.timer = setTimeout(() => { captionGesture.mode = "drag"; }, 350);
+    } else {
+      clearTimeout(captionGesture.timer);
+      captionGesture.mode = "pinch";
+      captionGesture.distance = pointerDistance();
+      captionGesture.size = Number(sizeControl.value);
+    }
+    return true;
+  }
+  function moveCaptionGesture(event) {
+    if (!captionPointers.has(event.pointerId)) return false;
+    const point = gesturePoint(event);
+    captionPointers.set(event.pointerId, point);
+    const gesture = captionGesture;
+    const dy = point.y - gesture.origin.y;
+    if (gesture.mode === "hold" && Math.hypot(point.x - gesture.origin.x, dy) > 12) {
+      clearTimeout(gesture.timer);
+      gesture.mode = "finished";
+    }
+    if (gesture.mode === "pinch" && captionPointers.size === 2) {
+      const size = clamp(Math.round(gesture.size * pointerDistance() / gesture.distance), 14, 74);
+      if (size !== Number(sizeControl.value)) {
+        useCustomCaptionStyle();
+        sizeControl.value = String(size);
+        gesture.changed = true;
+        applyCaptionStyle();
+      }
+    } else if (gesture.mode === "drag" && Math.abs(dy) > 2) {
+      useCustomCaptionStyle();
+      const height = picture.clientHeight;
+      if (height) {
+        captionPosition = clamp((gesture.top + dy) / height, 0, 1);
+        placeCaption(captionPosition);
+        gesture.changed = true;
+      }
+    }
+    return true;
+  }
+  function endCaptionGesture(event) {
+    if (!captionPointers.delete(event.pointerId)) return false;
+    clearTimeout(captionGesture.timer);
+    if (captionPointers.size) {
+      captionGesture.mode = "finished";
+    } else {
+      if (captionGesture.changed) applyCaptionStyle(true);
+      captionGesture = null;
+    }
+    return true;
+  }
   stage.addEventListener("pointerdown", event => {
+    if (startCaptionGesture(event)) return;
     if (event.pointerType !== "touch" || !event.isPrimary || settings.open) return;
     const point = gesturePoint(event);
     const side = point.x < stage.clientWidth / 2 ? "left" : "right";
@@ -656,6 +772,7 @@ export async function openPlayer(entry, media) {
     stage.setPointerCapture(event.pointerId);
   });
   stage.addEventListener("pointermove", event => {
+    if (moveCaptionGesture(event)) return;
     if (touch?.id !== event.pointerId) return;
     const point = gesturePoint(event);
     const dx = point.x - touch.x;
@@ -676,6 +793,7 @@ export async function openPlayer(entry, media) {
     }
   });
   stage.addEventListener("pointerup", event => {
+    if (endCaptionGesture(event)) return;
     if (touch?.id !== event.pointerId) return;
     const ended = touch;
     touch = null;
@@ -696,7 +814,10 @@ export async function openPlayer(entry, media) {
       }, 320);
     }
   });
-  stage.addEventListener("pointercancel", () => { touch = null; });
+  stage.addEventListener("pointercancel", event => {
+    if (!endCaptionGesture(event)) touch = null;
+  });
+  stage.addEventListener("lostpointercapture", endCaptionGesture);
   audio.onchange = () => run(() => engine?.sound(Number(audio.value)));
   find("aspect").onchange = event => {
     const value = event.target.value;
@@ -707,24 +828,19 @@ export async function openPlayer(entry, media) {
     layoutCaptions();
   };
   const preferences = readCaptionPreferences();
-  if (["auto", "rtl", "ltr"].includes(preferences.direction)) find("direction").value = preferences.direction;
-  find("direction").onchange = () => {
-    const styled = /\.(ass|ssa)$/i.test(sources[subtitleIndex]?.name || "");
-    const useText = find("direction").value !== "auto" && styled && find("style").value === "original";
-    if (useText) find("style").value = "custom";
+  if (mobile && Number.isFinite(preferences.mobilePosition)) captionPosition = clamp(preferences.mobilePosition, 0, 1);
+  if (["auto", "rtl", "ltr"].includes(preferences.direction)) directionControl.value = preferences.direction;
+  directionControl.onchange = () => {
+    if (directionControl.value !== "auto") useCustomCaptionStyle();
     applyCaptionStyle(true);
-    if (useText) run(showSubtitles);
   };
   if ([...find("font").options].some(option => option.value === preferences.font)) find("font").value = preferences.font;
-  if (Number.isFinite(preferences.size)) find("size").value = Math.max(14, Math.min(74, preferences.size));
+  if (Number.isFinite(preferences.size)) sizeControl.value = clamp(preferences.size, 14, 74);
   if (/^#[0-9a-f]{6}$/i.test(preferences.color)) find("color").value = preferences.color;
   if (preferences.style === "custom") find("style").value = "custom";
   for (const field of ["size", "color", "font"]) find(field).oninput = () => {
-    const styled = /\.(ass|ssa)$/i.test(sources[subtitleIndex]?.name || "");
-    const custom = styled && find("style").value !== "custom";
-    if (custom) find("style").value = "custom";
+    useCustomCaptionStyle();
     applyCaptionStyle(true);
-    if (custom) run(showSubtitles);
   };
   applyCaptionStyle();
   find("style").onchange = () => { applyCaptionStyle(true); run(showSubtitles); };
