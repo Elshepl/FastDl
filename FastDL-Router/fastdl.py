@@ -1672,7 +1672,7 @@ def _unregister_conn(run_info, conn):
         run_info["conns"].discard(conn)
 
 
-GOFILE_SESSION_ERROR = "Gofile browser session is unavailable or expired. Use Update Link > Use Browser Session."
+GOFILE_SESSION_ERROR = "Gofile browser session is unavailable or expired. Use Update Link to refresh it."
 
 
 def gofile_session(url, token):
@@ -1692,10 +1692,10 @@ def add_gofile_cookie(headers, parsed, session):
         headers["Cookie"] = "accountToken=" + session[1]
 
 
-def probe_url(url, user_agent, ignore_ssl, timeout=15, run_info=None, session=None, referer=None):
+def probe_url(url, user_agent, ignore_ssl, timeout=15, run_info=None, session=None, referer=None, extra_headers=None):
     for delay in (1, 2, None):
         try:
-            return _probe_url_once(url, user_agent, ignore_ssl, timeout, run_info, session, referer)
+            return _probe_url_once(url, user_agent, ignore_ssl, timeout, run_info, session, referer, extra_headers)
         except ssl.SSLError as error:
             unexpected_eof = (isinstance(error, ssl.SSLEOFError)
                               or getattr(error, "reason", None) == "UNEXPECTED_EOF_WHILE_READING")
@@ -1708,7 +1708,7 @@ def probe_url(url, user_agent, ignore_ssl, timeout=15, run_info=None, session=No
             time.sleep(delay)
 
 
-def _probe_url_once(url, user_agent, ignore_ssl, timeout, run_info, session, referer=None):
+def _probe_url_once(url, user_agent, ignore_ssl, timeout, run_info, session, referer=None, extra_headers=None):
     cur_url = url.strip()
     use_range = True
     for _ in range(12):
@@ -1729,6 +1729,10 @@ def _probe_url_once(url, user_agent, ignore_ssl, timeout, run_info, session, ref
             }
             if use_range:
                 headers["Range"] = "bytes=0-0"
+            if extra_headers:
+                for hk, hv in extra_headers.items():
+                    if hk in ("User-Agent", "Accept-Language", "Referer") and isinstance(hv, str) and hv:
+                        headers[hk] = hv
             if referer:
                 headers["Referer"] = referer
             add_gofile_cookie(headers, parsed, session)
@@ -2633,6 +2637,8 @@ class DownloadManager:
                     "id": t["id"],
                     "url": t["url"],
                     **({"gofile_browser": True} if t.get("gofile_browser") else {}),
+                    **({"req_headers": t["req_headers"]} if t.get("req_headers") else {}),
+                    **({"source_page": t["source_page"]} if t.get("source_page") else {}),
                     **({"ff_page": t["ff_page"], "ff_retries": t.get("ff_retries", 0)} if t.get("ff_page") else {}),
                     **({"ff_batch": t["ff_batch"]} if t.get("ff_batch") else {}),
                     **({"ff_staged": True} if t.get("ff_staged") else {}),
@@ -2808,7 +2814,7 @@ class DownloadManager:
 
     def add_tasks(self, urls, connections=None, start_now=True, gofile_token=None, ff_sources=None,
                   ff_direct=None, dn_sources=None, dn_direct=None, fk_sources=None, game_page=None,
-                  game_folder=None, game_pages=None):
+                  game_folder=None, game_pages=None, req_headers=None, source_page=None):
         if game_page is not None and not isinstance(game_page, str):
             raise ValueError("Invalid FitGirl page.")
         added = []
@@ -2915,6 +2921,10 @@ class DownloadManager:
                 if session:
                     t["gofile_browser"] = True
                     t["_gofile_session"] = session
+                if req_headers:
+                    t["req_headers"] = dict(req_headers)
+                if source_page:
+                    t["source_page"] = source_page
                 if ff_sources:
                     t["ff_page"] = u
                     t["ff_batch"] = ff_batch
@@ -3190,7 +3200,7 @@ class DownloadManager:
             unfinished.append(new_seg)
         segs.sort(key=lambda s: s["start"])
 
-    def update_link(self, tid, new_url, auto_resume=True, force=False, gofile_token=None, ff_refresh=False, dn_refresh=False):
+    def update_link(self, tid, new_url, auto_resume=True, force=False, gofile_token=None, ff_refresh=False, dn_refresh=False, req_headers=None, source_page=None):
         new_url = (new_url or "").strip()
         if not new_url.lower().startswith(("http://", "https://")):
             return False, "Invalid URL. Must start with http:// or https://", False
@@ -3222,6 +3232,7 @@ class DownloadManager:
             ua = self.settings["user_agent"]
             ignore_ssl = self.settings["ignore_ssl"]
             dn_referer = "https://datanodes.to/" if dn_refresh or t.get("dn_page") else None
+            eff_headers = req_headers if req_headers is not None else t.get("req_headers")
             old_total = t["total_size"]
             old_downloaded = t["downloaded"]
             old_filename = t.get("filename", "")
@@ -3246,7 +3257,7 @@ class DownloadManager:
 
             has_part = os.path.exists(part_path)
             try:
-                info = probe_url(new_url, ua, ignore_ssl, session=session, referer=dn_referer)
+                info = probe_url(new_url, ua, ignore_ssl, session=session, referer=dn_referer, extra_headers=eff_headers)
             except Exception as e:
                 return False, f"Could not check new link: {e}", False
 
@@ -3370,6 +3381,10 @@ class DownloadManager:
                 else:
                     t.pop("gofile_browser", None)
                     t.pop("_gofile_session", None)
+                if req_headers:
+                    t["req_headers"] = dict(req_headers)
+                if source_page:
+                    t["source_page"] = source_page
                 t["error"] = ""
                 if auto_resume or was_active:
                     t["status"] = "queued"
@@ -3706,7 +3721,7 @@ class DownloadManager:
             token = (task["id"], url)
             if (task["status"] not in ("queued", "paused") or task.get("size_known")
                     or task.get("size_hint") or token in checked or task.get("ff_page") or task.get("dn_page")
-                    or task.get("gofile_browser") or urllib.parse.urlsplit(url).query):
+                    or task.get("gofile_browser") or task.get("req_headers") or urllib.parse.urlsplit(url).query):
                 continue
             self.size_probe_active = True
             checked.add(token)
@@ -4056,6 +4071,7 @@ class DownloadManager:
                     {
                         "id": t["id"],
                         "url": t["url"],
+                        **({"source_page": t["source_page"]} if t.get("source_page") else {}),
                         "filename": t["filename"],
                         "total_size": t["total_size"],
                         "size_known": t.get("size_known", t["total_size"] > 0),
@@ -4605,6 +4621,7 @@ class DownloadManager:
                 ignore_ssl = self.settings["ignore_ssl"]
                 browser_required = t.get("gofile_browser")
                 session = t.get("_gofile_session")
+                task_req_headers = dict(t.get("req_headers") or {})
                 total_size_saved = t["total_size"]
                 task_sid = t.get("storage_id", "")
                 active_sid = self._active_storage_id
@@ -4692,7 +4709,7 @@ class DownloadManager:
             truncate_part = False
             effective_url = url
             if need_probe:
-                info = probe_url(url, ua, ignore_ssl, run_info=run_info, session=session, referer=download_referer)
+                info = probe_url(url, ua, ignore_ssl, run_info=run_info, session=session, referer=download_referer, extra_headers=task_req_headers)
                 if ff_expected_name and info["filename"].casefold() != ff_expected_name.casefold():
                     raise ValueError("FuckingFast returned a different file name.")
                 effective_url = info["final_url"]
@@ -4758,7 +4775,7 @@ class DownloadManager:
                 if old_downloaded > 0 and actual_part_size and actual_part_size > 0:
                     try:
                         resume_info = probe_url(url, ua, ignore_ssl, run_info=run_info, session=session,
-                                                referer=download_referer)
+                                                referer=download_referer, extra_headers=task_req_headers)
                     except Exception as probe_err:
                         if not (fk_page and filekeeper and filekeeper.is_expired_error(probe_err)):
                             raise
@@ -5118,6 +5135,10 @@ class DownloadManager:
                                     }
                                     if cur_sr and cur_ts > 0:
                                         headers["Range"] = f"bytes={cur}-{end}"
+                                    if task_req_headers:
+                                        for hk, hv in task_req_headers.items():
+                                            if hk in ("User-Agent", "Accept-Language", "Referer") and isinstance(hv, str) and hv:
+                                                headers[hk] = hv
                                     if download_referer:
                                         headers["Referer"] = download_referer
                                     add_gofile_cookie(headers, parsed, session)
@@ -7183,7 +7204,6 @@ html[data-ui="n-aurora"] #downloadsView .aq-stats:has(#diskSecondaryPill:not([hi
     </div>
     <div class="modal-foot" id="addModalFoot">
       <button onclick="closeModal('addModal')">Cancel</button>
-      <button id="addBrowserBtn" onclick="submitBrowserDownload()">Use Browser Session</button>
       <button class="primary" id="addDownloadsBtn" onclick="submitAdd()">Add Downloads</button>
     </div>
   </div>
@@ -7204,7 +7224,6 @@ html[data-ui="n-aurora"] #downloadsView .aq-stats:has(#diskSecondaryPill:not([hi
     <div id="linkModalErr" class="err-msg"></div>
     <div class="modal-foot">
       <button onclick="closeModal('linkModal')">Cancel</button>
-      <button id="updateBrowserBtn" onclick="submitUpdateLink(false, true)">Use Browser Session</button>
       <button class="primary" id="updateLinkBtn" onclick="submitUpdateLink()">Verify & Update Link</button>
     </div>
   </div>
@@ -8248,31 +8267,119 @@ function requestBrowserDownload(data) {
   });
 }
 
-async function submitBrowserDownload() {
-  const urls = document.getElementById("addUrls").value.trim().split(/\r?\n/).map(s => s.trim()).filter(Boolean);
-  const status = document.getElementById("addBrowserStatus");
-  if (urls.length !== 1) {
-    status.textContent = "Enter one Gofile link to use the browser session.";
-    return;
-  }
-  const btn = document.getElementById("addBrowserBtn");
-  btn.disabled = true;
-  status.textContent = "Connecting to Gofile. For a share link, click Download for one file in the tab that opens.";
+function isGofileUrl(u) {
+  return /^https:\/\/(?:[^/]+\.)?gofile\.io\/(?:d\/|download\/web\/)/i.test(u);
+}
+function isStreamRubyPageUrl(u) {
+  return /^https?:\/\/(?:www\.)?streamruby\.com\/d\/[A-Za-z0-9_-]+/i.test(u);
+}
+function isStreamRubyDirectUrl(u) {
+  return /^https?:\/\/[^/]+\.streamruby\.net\//i.test(u);
+}
+function isDataNodesPageUrl(u) {
+  return /^https?:\/\/(?:www\.)?datanodes\.to\//i.test(u);
+}
+function isFileKeeperPageUrl(u) {
+  return /^https?:\/\/(?:www\.)?filekeeper\.net\//i.test(u);
+}
+function isKnownUniversalPageUrl(u) {
+  return isStreamRubyPageUrl(u);
+}
+function extractStreamRubySourcePage(u) {
   try {
-    const result = await requestBrowserDownload({
-      url: urls[0],
-      connections: Number(document.getElementById("addConns").value || 12),
-      startNow: document.getElementById("addStartNow").checked
-    });
-    if (result.ok) {
-      closeModal("addModal");
-      refresh(true);
-    } else {
-      status.textContent = result.error || "Could not add the Gofile download.";
-    }
-  } finally {
-    btn.disabled = false;
+    const p = new URL(u);
+    if (!/^[^/]+\.streamruby\.net$/i.test(p.hostname)) return null;
+    const m = p.pathname.match(/^\/v\/\d+\/\d+\/([A-Za-z0-9_-]{6,32})\//i);
+    return m ? ("https://streamruby.com/d/" + m[1]) : null;
+  } catch {
+    return null;
   }
+}
+function formatAcceptLanguage() {
+  const langs = Array.isArray(navigator.languages) && navigator.languages.length
+    ? navigator.languages.filter(Boolean)
+    : [navigator.language || "en-US"];
+  return langs.map((l, i) => i === 0 ? l : `${l};q=${Math.max(0.1, (1 - i * 0.1)).toFixed(1)}`).join(",");
+}
+function browserReqHeaders() {
+  return {
+    "User-Agent": navigator.userAgent,
+    "Accept-Language": formatAcceptLanguage()
+  };
+}
+function hasExtensionBridge() {
+  if (location.protocol !== "https:") return Promise.resolve(false);
+  const requestId = crypto.randomUUID();
+  return new Promise(resolve => {
+    function finish(ok) {
+      clearTimeout(timer);
+      window.removeEventListener("message", onMsg);
+      resolve(ok);
+    }
+    function onMsg(event) {
+      const m = event.data;
+      if (event.source === window && event.origin === location.origin &&
+          m?.source === "fastdl-isp-ext" && m.type === "FASTDL_BRIDGE_READY" &&
+          (!m.requestId || m.requestId === requestId)) {
+        finish(true);
+      }
+    }
+    const timer = setTimeout(() => finish(false), 350);
+    window.addEventListener("message", onMsg);
+    window.postMessage({ source: "fastdl-page", type: "FASTDL_BRIDGE_PING", requestId }, location.origin);
+  });
+}
+function requestCachedWireHeaders(url) {
+  if (location.protocol !== "https:") return Promise.resolve(null);
+  const requestId = crypto.randomUUID();
+  return new Promise(resolve => {
+    function finish(hdrs) {
+      clearTimeout(timer);
+      window.removeEventListener("message", onMsg);
+      resolve(hdrs || null);
+    }
+    function onMsg(event) {
+      const m = event.data;
+      if (event.source === window && event.origin === location.origin &&
+          m?.source === "fastdl-isp-ext" && m.type === "FASTDL_WIRE_HEADERS_RESULT" &&
+          m.requestId === requestId) {
+        finish(m.headers);
+      }
+    }
+    const timer = setTimeout(() => finish(null), 500);
+    window.addEventListener("message", onMsg);
+    window.postMessage({ source: "fastdl-page", type: "FASTDL_GET_WIRE_HEADERS", requestId, url }, location.origin);
+  });
+}
+function requestUniversalDownload(data) {
+  if (location.protocol !== "https:") {
+    return Promise.resolve({ ok: false, error: "Open FastDL over HTTPS to use the browser resolver." });
+  }
+  if (browserDownloadPending) {
+    return Promise.resolve({ ok: false, error: "A browser download request is already in progress." });
+  }
+  browserDownloadPending = true;
+  const requestId = crypto.randomUUID();
+  return new Promise(resolve => {
+    function finish(result) {
+      clearTimeout(timer);
+      window.removeEventListener("message", onMessage);
+      browserDownloadPending = false;
+      resolve(result);
+    }
+    function onMessage(event) {
+      const message = event.data;
+      if (event.source === window && event.origin === location.origin &&
+          message?.source === "fastdl-isp-ext" && message.type === "FASTDL_UNIVERSAL_RESULT" &&
+          message.requestId === requestId) finish(message.result);
+    }
+    const timer = setTimeout(() => finish({
+      ok: false,
+      error: "No reply from the FastDL extension. Check the extension and configured HTTPS address."
+    }), 140000);
+    window.addEventListener("message", onMessage);
+    window.postMessage({ source: "fastdl-page", type: "FASTDL_UNIVERSAL_DOWNLOAD", requestId, ...data }, location.origin);
+  });
 }
 
 function openFuckingFastFlow(text) {
@@ -8406,6 +8513,34 @@ async function submitAdd() {
   const startNow = document.getElementById("addStartNow").checked;
   const btn = document.getElementById("addDownloadsBtn");
   const status = document.getElementById("addBrowserStatus");
+  if (raw.length === 1 && isGofileUrl(raw[0])) {
+    btn.disabled = true;
+    status.textContent = "Connecting to Gofile via browser session...";
+    try {
+      const result = await requestBrowserDownload({ url: raw[0], connections: conns, startNow });
+      if (result.ok) { closeModal("addModal"); refresh(true); }
+      else { status.textContent = result.error || "Could not add the Gofile download."; }
+    } finally { btn.disabled = false; }
+    return;
+  }
+  if (raw.every(isKnownUniversalPageUrl)) {
+    btn.disabled = true;
+    try {
+      for (let i = 0; i < raw.length; i++) {
+        status.textContent = raw.length > 1
+          ? `Resolving link ${i + 1} / ${raw.length} via FastDL browser extension...`
+          : "Resolving download link via FastDL browser extension...";
+        const result = await requestUniversalDownload({ url: raw[i], connections: conns, startNow });
+        if (!result.ok) {
+          status.textContent = result.error || "Could not resolve the download link.";
+          return;
+        }
+      }
+      closeModal("addModal");
+      refresh(true);
+    } finally { btn.disabled = false; }
+    return;
+  }
   if (raw.every(u => /^https?:\/\/(?:www\.)?fuckingfast\.co\/[A-Za-z0-9]{8,32}(?:[?#].*)?$/i.test(u))) {
     if (!openFuckingFastFlow(raw.join("\n"))) {
       status.textContent = "FuckingFast requires HTTPS with the FastDL browser extension.";
@@ -8463,9 +8598,46 @@ async function submitAdd() {
     return;
   }
   btn.disabled = true;
-  status.textContent = "Adding links...";
+  status.textContent = "Checking link...";
   try {
-    const res = await api("/api/add", { urls: raw, connections: conns, start_now: startNow }, 30000);
+    const addPayload = { urls: raw, connections: conns, start_now: startNow };
+    if (raw.length === 1 && isStreamRubyDirectUrl(raw[0])) {
+      const cachedHdrs = await requestCachedWireHeaders(raw[0]);
+      const fallbackHdrs = browserReqHeaders();
+      const srcPage = extractStreamRubySourcePage(raw[0]);
+      let chosenHdrs = cachedHdrs || fallbackHdrs;
+      let probe = await api("/api/probe-url", { url: raw[0], req_headers: chosenHdrs }, 15000).catch(() => null);
+      if (probe && !probe.ok && cachedHdrs && cachedHdrs["Accept-Language"] !== fallbackHdrs["Accept-Language"]) {
+        const probe2 = await api("/api/probe-url", { url: raw[0], req_headers: fallbackHdrs }, 15000).catch(() => null);
+        if (probe2 && probe2.ok) {
+          probe = probe2;
+          chosenHdrs = fallbackHdrs;
+        }
+      }
+      if (probe && !probe.ok && probe.kind === "challenge" && srcPage && await hasExtensionBridge()) {
+        status.textContent = "Direct link rejected (403); refreshing via FastDL browser extension...";
+        const resolved = await requestUniversalDownload({ url: srcPage, connections: conns, startNow });
+        if (resolved.ok) { closeModal("addModal"); refresh(true); return; }
+        status.textContent = resolved.error || "Could not refresh the StreamRuby download.";
+        return;
+      }
+      addPayload.req_headers = chosenHdrs;
+      if (srcPage) addPayload.source_page = srcPage;
+    } else if (raw.length === 1 && !isDataNodesPageUrl(raw[0]) && !isFileKeeperPageUrl(raw[0]) &&
+               /^https?:\/\//i.test(raw[0]) && await hasExtensionBridge()) {
+      const probe = await api("/api/probe-url", { url: raw[0] }, 15000).catch(() => null);
+      if (probe && !probe.ok && (probe.kind === "webpage" || probe.kind === "challenge")) {
+        status.textContent = "Page or protection detected; resolving via FastDL browser extension...";
+        const resolved = await requestUniversalDownload({ url: raw[0], connections: conns, startNow });
+        if (resolved.ok) { closeModal("addModal"); refresh(true); return; }
+        status.textContent = resolved.error || "Could not resolve the download link.";
+        return;
+      }
+    } else if (raw.some(isStreamRubyDirectUrl)) {
+      addPayload.req_headers = browserReqHeaders();
+    }
+    status.textContent = "Adding links...";
+    const res = await api("/api/add", addPayload, 30000);
     if (!res || !res.ok) {
       status.textContent = (res && res.error) ? res.error : "Failed to add downloads.";
       return;
@@ -8490,26 +8662,65 @@ function openUpdateLink(tid) {
   document.getElementById("newLinkInput").focus();
 }
 
-async function submitUpdateLink(forceFlag, useBrowser = false) {
+async function submitUpdateLink(forceFlag) {
   const currentTask = lastState?.tasks.find(task => task.id === editLinkTaskId);
-  const url = document.getElementById("newLinkInput").value.trim() || (useBrowser ? currentTask?.url : "");
+  const typedUrl = document.getElementById("newLinkInput").value.trim();
+  const url = typedUrl || currentTask?.source_page || currentTask?.url || "";
   const errEl = document.getElementById("linkModalErr");
   const btn = document.getElementById("updateLinkBtn");
-  const browserBtn = document.getElementById("updateBrowserBtn");
-  btn.disabled = browserBtn.disabled = true;
-  errEl.textContent = useBrowser
-    ? "Connecting to Gofile. For a share link, click Download for one file in the tab that opens."
-    : "Checking new link...";
+  btn.disabled = true;
+  const autoGofile = isGofileUrl(url);
+  const autoUniversal = isKnownUniversalPageUrl(url) || (!typedUrl && !!currentTask?.source_page && currentTask.source_page === url);
+  errEl.textContent = autoGofile
+    ? "Connecting to Gofile via browser session..."
+    : (autoUniversal ? "Resolving link via FastDL browser extension..." : "Checking new link...");
   try {
-    const res = useBrowser
-      ? await requestBrowserDownload({ url, taskId: editLinkTaskId, force: !!forceFlag })
-      : await api("/api/task/update_link", { id: editLinkTaskId, url, force: !!forceFlag });
+    let res;
+    if (autoGofile) {
+      res = await requestBrowserDownload({ url, taskId: editLinkTaskId, force: !!forceFlag });
+    } else if (autoUniversal) {
+      res = await requestUniversalDownload({ url, taskId: editLinkTaskId, force: !!forceFlag });
+    } else {
+      const payload = { id: editLinkTaskId, url, force: !!forceFlag };
+      if (isStreamRubyDirectUrl(url)) {
+        const cachedHdrs = await requestCachedWireHeaders(url);
+        const fallbackHdrs = browserReqHeaders();
+        const srcPage = extractStreamRubySourcePage(url);
+        let chosenHdrs = cachedHdrs || fallbackHdrs;
+        let probe = await api("/api/probe-url", { url, req_headers: chosenHdrs }, 15000).catch(() => null);
+        if (probe && !probe.ok && cachedHdrs && cachedHdrs["Accept-Language"] !== fallbackHdrs["Accept-Language"]) {
+          const probe2 = await api("/api/probe-url", { url, req_headers: fallbackHdrs }, 15000).catch(() => null);
+          if (probe2 && probe2.ok) {
+            probe = probe2;
+            chosenHdrs = fallbackHdrs;
+          }
+        }
+        if (probe && !probe.ok && probe.kind === "challenge" && srcPage && await hasExtensionBridge()) {
+          errEl.textContent = "Direct link rejected (403); refreshing via FastDL browser extension...";
+          res = await requestUniversalDownload({ url: srcPage, taskId: editLinkTaskId, force: !!forceFlag });
+        } else {
+          payload.req_headers = chosenHdrs;
+          if (srcPage) payload.source_page = srcPage;
+          res = await api("/api/task/update_link", payload);
+        }
+      } else if (!isDataNodesPageUrl(url) && !isFileKeeperPageUrl(url) && /^https?:\/\//i.test(url) && await hasExtensionBridge()) {
+        const probe = await api("/api/probe-url", { url }, 15000).catch(() => null);
+        if (probe && !probe.ok && (probe.kind === "webpage" || probe.kind === "challenge")) {
+          errEl.textContent = "Page or protection detected; resolving via FastDL browser extension...";
+          res = await requestUniversalDownload({ url, taskId: editLinkTaskId, force: !!forceFlag });
+        } else {
+          res = await api("/api/task/update_link", payload);
+        }
+      } else {
+        res = await api("/api/task/update_link", payload);
+      }
+    }
     if (res.ok) {
       closeModal("linkModal");
       refresh();
     } else if (res.can_force && !forceFlag) {
       if (confirm((res.error || "Server metadata changed.") + "\n\nAre you sure this link points to the exact same file? Click OK to force update.")) {
-        return await submitUpdateLink(true, useBrowser);
+        return await submitUpdateLink(true);
       }
       errEl.textContent = res.error || "Update cancelled.";
     } else {
@@ -8518,7 +8729,7 @@ async function submitUpdateLink(forceFlag, useBrowser = false) {
   } catch (e) {
     errEl.textContent = "Request failed.";
   } finally {
-    btn.disabled = browserBtn.disabled = false;
+    btn.disabled = false;
   }
 }
 
@@ -10293,6 +10504,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 return
             body = self._read_json()
             gofile_token = body.get("gofile_token") if p in ("/api/add", "/api/task/update_link") else None
+            raw_rh = body.get("req_headers") if p in ("/api/add", "/api/task/update_link", "/api/probe-url") and isinstance(body.get("req_headers"), dict) else None
+            req_headers = {k: v.strip() for k, v in raw_rh.items() if k in ("User-Agent", "Accept-Language", "Referer") and isinstance(v, str) and 0 < len(v.strip()) <= 512} if raw_rh else None
+            raw_sp = body.get("source_page") if p in ("/api/add", "/api/task/update_link") and isinstance(body.get("source_page"), str) else None
+            source_page = raw_sp.strip() if raw_sp and raw_sp.strip().lower().startswith(("http://", "https://")) and len(raw_sp.strip()) <= 2048 else None
             if gofile_token is not None and not isinstance(self.connection, ssl.SSLSocket):
                 self._send_json({"ok": False, "error": "Gofile browser sessions require HTTPS."}, 403)
                 return
@@ -10320,7 +10535,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                         return
                     ids = datanodes.add_from_urls(self.manager, urls, connections, start_now)
                 else:
-                    ids = self.manager.add_tasks(urls, connections, start_now, gofile_token=gofile_token)
+                    ids = self.manager.add_tasks(urls, connections, start_now, gofile_token=gofile_token, req_headers=req_headers, source_page=source_page)
                 self._send_json({"ok": True, "added": ids})
             elif p == "/api/task/pause":
                 self._send_json({"ok": self.manager.pause_task(body.get("id"))})
@@ -10343,7 +10558,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self._send_json({"ok": self.manager.set_task_connections(body.get("id"), body.get("connections"))})
             elif p == "/api/task/update_link":
                 ok, msg, can_force = self.manager.update_link(
-                    body.get("id"), body.get("url"), force=bool(body.get("force")), gofile_token=gofile_token
+                    body.get("id"), body.get("url"), force=bool(body.get("force")), gofile_token=gofile_token, req_headers=req_headers, source_page=source_page
                 )
                 self._send_json({
                     "ok": ok,
@@ -10354,6 +10569,37 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif p == "/api/task/verify":
                 ok, msg = self.manager.verify_task(body.get("id"))
                 self._send_json({"ok": ok, "error": "" if ok else msg, "message": msg if ok else ""})
+            elif p == "/api/probe-url":
+                probe_target = (body.get("url") or "").strip() if isinstance(body, dict) else ""
+                if not probe_target.lower().startswith(("http://", "https://")):
+                    self._send_json({"ok": False, "kind": "error", "error": "Invalid URL. Must start with http:// or https://"})
+                    return
+                with self.manager.lock:
+                    p_ua = self.manager.settings["user_agent"]
+                    p_ssl = self.manager.settings["ignore_ssl"]
+                try:
+                    info = _probe_url_once(probe_target, p_ua, p_ssl, 8, None, extra_headers=req_headers)
+                    self._send_json({
+                        "ok": True,
+                        "kind": "direct",
+                        "final_url": info["final_url"],
+                        "filename": info["filename"],
+                        "total_size": info["total_size"],
+                    })
+                except Exception as e:
+                    msg = str(e)
+                    if "webpage instead of a file" in msg:
+                        kind = "webpage"
+                    elif any(code in msg for code in ("HTTP 401", "HTTP 403", "HTTP 429", "HTTP 503")):
+                        kind = "challenge"
+                    elif "Server returned HTTP " in msg:
+                        kind = "error"
+                    else:
+                        kind = "network"
+                    if self.diagnostics and kind in ("challenge", "error", "network"):
+                        host_only = urllib.parse.urlsplit(probe_target).hostname or ""
+                        self.diagnostics.record_probe_failure("probe_url", kind, host_only)
+                    self._send_json({"ok": False, "kind": kind, "error": msg})
             elif p == "/api/storage/switch":
                 ok, err = self.manager.switch_to_connected_storage()
                 self._send_json({"ok": ok, "error": "" if ok else err})

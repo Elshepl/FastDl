@@ -85,6 +85,26 @@ class Diagnostics:
         self.expires = 0
         self.run = None
         self.storage_details = None
+        self.probe_failure = None
+
+    def record_probe_failure(self, operation, kind, host=""):
+        op = str(operation or "probe")[:32]
+        k = str(kind or "error")[:24]
+        clean_host = re.sub(r"[^a-z0-9.-]", "", str(host or "").strip().lower())[:80]
+        msg = f"{op} / {k}" + (f" ({clean_host})" if clean_host else "")
+        with self.lock:
+            self.probe_failure = (time.monotonic(), msg)
+
+    def _recent_probe_failure(self):
+        with self.lock:
+            entry = self.probe_failure
+        if not entry:
+            return None
+        age_sec = max(0, int(time.monotonic() - entry[0]))
+        if age_sec > 86400:
+            return None
+        age_min = age_sec // 60
+        return f"Last browser-probe issue ({age_min} min ago): {entry[1]}"
 
     def snapshot(self, include_local=False):
         with self.lock:
@@ -186,7 +206,7 @@ class Diagnostics:
                     checks["storage"] = "ready" if disk.f_bavail else "full"
             except OSError:
                 checks["storage"] = "unavailable"
-        self._record(run_id, "router", version, dict(checks))
+        self._record(run_id, "router", version, dict(checks), last_failure=self._recent_probe_failure())
         try:
             inventory, local = storage_inventory(mounts, primary, path, archive, storage, primary_free, smb_paths)
             storage_lines = inventory_lines(inventory)
@@ -196,7 +216,7 @@ class Diagnostics:
         with self.lock:
             if self.run and self.run["id"] == run_id:
                 self.storage_details = details
-        self._record(run_id, "router", version, dict(checks), storage_lines)
+        self._record(run_id, "router", version, dict(checks), storage_lines, last_failure=self._recent_probe_failure())
         try:
             fastdl_update.check_latest(directory)
             checks["updates"] = "ok"
@@ -206,4 +226,4 @@ class Diagnostics:
             ) else "unreachable"
         except (OSError, ValueError, RuntimeError, http.client.HTTPException):
             checks["updates"] = "unreachable"
-        self._record(run_id, "router", version, checks, storage_lines)
+        self._record(run_id, "router", version, checks, storage_lines, last_failure=self._recent_probe_failure())
